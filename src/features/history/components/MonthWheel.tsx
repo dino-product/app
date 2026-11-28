@@ -37,6 +37,7 @@ import { useTapResponder } from './useTapResponder';
 
 // 날짜 선택 휠 한 열 (#203, Figma .atm_wheelPicker 51030:18404 연도 · 51030:18405 월).
 // 투명한 네이티브 스크롤 뷰가 손가락·관성·한 줄(32) 붙기를 맡고, 줄 글자는 그 아래에 겹쳐 그린다.
+// 터치는 스크롤 뷰 안쪽 뷰가 받는다. 이 열이나 상자처럼 스크롤 뷰를 감싼 뷰가 JS 응답자면 iOS 스크롤 뷰는 끌기를 시작하지 않는다 (#238).
 // 줄마다 스크롤 위치를 UI 스레드에서 보간해 가운데에서 멀수록 작아지고·흐려지고·기울게 한다 (Animated.event 네이티브 드라이버).
 // 그래서 굴리는 동안 React 는 다시 그리지 않고, 멈췄을 때만 onSettle 로 알린다. iOS·Android 같은 모양이다 (플랫폼 피커를 쓰지 않는다)
 export type MonthWheelHandle = {
@@ -133,7 +134,9 @@ export const MonthWheel = memo(function MonthWheelView({
     report(nativeEvent.contentOffset.y);
   };
 
-  // 줄을 누르면 그 줄로 굴러간다 (시안). 누른 자리에서 가장 가까운 줄을 Figma 줄 자리로 찾는다
+  // 줄을 누르면 그 줄로 굴러간다 (시안). 누른 자리에서 가장 가까운 줄을 Figma 줄 자리로 찾는다.
+  // 누르기는 스크롤 뷰 안쪽 뷰가 받는다: 스크롤 뷰를 감싼 뷰가 JS 응답자면 iOS 스크롤 뷰가 끌기를 시작하지 않는다 (#238).
+  // 안쪽 뷰는 휠과 함께 굴러가 있어, 휠이 멈춘 줄(selected)만큼 올라간 자리를 빼서 휠 안 위치로 바꾼다
   const tap = useTapResponder({
     onTap: (point: { y: number } | null) => {
       if (point === null) {
@@ -142,7 +145,10 @@ export const MonthWheel = memo(function MonthWheelView({
       const { values: current, selectedIndex: selected } = latest.current;
       const index = Math.max(
         0,
-        Math.min(current.length - 1, selected + wheelRowAt(point.y)),
+        Math.min(
+          current.length - 1,
+          selected + wheelRowAt(point.y - selected * WHEEL_ROW),
+        ),
       );
       if (index !== selected) {
         scrollToIndex(index);
@@ -175,7 +181,6 @@ export const MonthWheel = memo(function MonthWheelView({
         }
       }}
       style={styles.column}
-      {...tap}
     >
       <View style={styles.rows}>
         {values.map((value, index) => (
@@ -206,7 +211,7 @@ export const MonthWheel = memo(function MonthWheelView({
         importantForAccessibility="no-hide-descendants"
         accessibilityElementsHidden
       >
-        <View style={contentStyle} />
+        <View style={contentStyle} {...tap} />
       </Animated.ScrollView>
     </View>
   );
