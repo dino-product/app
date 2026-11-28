@@ -116,12 +116,13 @@ describe('android — API 레벨별 View 상수', () => {
     },
   );
 
-  // 시스템 휠 틱이 없어 가장 약한 틱(EFFECT_TEXTURE_TICK)을 쓴다. SEGMENT_TICK 은 API 30+ 에서만 View 상수 맵에 있다
+  // 시스템 휠 틱이 없다. 가장 약한 TEXTURE_TICK(CLOCK_TICK·SEGMENT_TICK)은 실기기에서 거의 느껴지지 않아,
+  // 그 다음 세기인 EFFECT_TICK(CONTEXT_CLICK, CLICK 보다 약하다)을 모든 API 레벨에서 쓴다
   it.each([
-    [24, 'clockTick'],
-    [29, 'clockTick'],
-    [30, 'segmentTick'],
-    [34, 'segmentTick'],
+    [24, 'contextClick'],
+    [29, 'contextClick'],
+    [30, 'contextClick'],
+    [34, 'contextClick'],
   ])('API %i: 날짜 휠 줄이 바뀌면 %s, 준비는 하지 않는다', (v, tick) => {
     asAndroid(v);
     haptic.wheelPrepare();

@@ -78,14 +78,15 @@ export const haptic = {
   /**
    * 날짜 휠을 손가락으로 굴리는 동안(관성 포함) 가운데 줄이 바뀔 때 (#241). iOS 기본 날짜 휠과 같은 틱이다.
    * iOS 는 앱 모듈의 UISelectionFeedbackGenerator.selectionChanged (라이브러리 'selection' 은 Core Haptics 기기에서
-   * 자체 패턴이라 시스템 틱과 다르다). Android 는 시스템 휠 틱이 없어 가장 약한 틱(EFFECT_TEXTURE_TICK):
-   * API 30+ SEGMENT_TICK, 그 아래 CLOCK_TICK
+   * 자체 패턴이라 시스템 틱과 다르다). Android 는 시스템 휠 틱이 없다. 가장 약한 EFFECT_TEXTURE_TICK(CLOCK_TICK·SEGMENT_TICK)은
+   * 실기기에서 거의 느껴지지 않아, 그 다음 세기인 CONTEXT_CLICK(API 29+ 시스템이 EFFECT_TICK, CLICK 보다 약하다)을 쓴다.
+   * 모든 API 레벨의 View 상수라 시스템 터치 진동 설정을 따른다
    */
   wheelTick: () => {
     if (isIOS()) {
       selectionIOS('selectionChanged');
     } else {
-      fire(androidAtLeast(30) ? 'segmentTick' : 'clockTick');
+      fire('contextClick');
     }
   },
   /** 토글. iOS 는 켬/끔 구분이 없다 */
