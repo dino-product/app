@@ -14,7 +14,7 @@ type Kind =
   | 'longPress'
   | 'contextClick'
   | 'clockTick'
-  | 'impactHeavy';
+  | 'impactMedium';
 
 // 옵션은 넘기지 않는다: enableVibrateFallback·ignoreAndroidSystemSettings 기본값(false)으로
 // 시스템 햅틱·터치 진동 설정을 그대로 따른다. 햅틱이 없는 기기에서는 라이브러리가 아무것도 하지 않는다
@@ -52,13 +52,13 @@ export const haptic = {
   /** 결제 방식·거절 사유 선택 */
   selection: () => fire(pick('selection', 'segmentTick', 'contextClick')),
   /**
-   * 메인 탭이 실제로 바뀌는 순간 (덮기 전환이 끝날 때·탭 바를 누를 때). 가장 센 단발 충격이다.
-   * iOS impactHeavy: 라이브러리가 Core Haptics 로 강도 1.0 (impactLight 0.3, impactMedium 0.6).
+   * 메인 탭을 바꾸기로 정해지는 순간 (밀기: CoverTabView, 탭 바를 누를 때).
+   * iOS impactMedium: 라이브러리가 Core Haptics 로 강도 0.6 (impactLight 0.3 은 약하고, impactHeavy 1.0 은 너무 세다).
    * Android LONG_PRESS: API 29+ 는 시스템이 EFFECT_HEAVY_CLICK 으로 울린다 (CLOCK_TICK·SEGMENT_TICK 은 가장 약한
    * EFFECT_TEXTURE_TICK). API 28 이하는 제조사의 긴 누름 진동 패턴이라 세기가 기기마다 다르다.
    * 모든 API 레벨의 View 상수라 시스템 터치 진동 설정을 따른다
    */
-  tabSwitch: () => fire(isIOS() ? 'impactHeavy' : 'longPress'),
+  tabSwitch: () => fire(isIOS() ? 'impactMedium' : 'longPress'),
   /** 토글. iOS 는 켬/끔 구분이 없다 */
   toggle: (on: boolean) => {
     if (isIOS()) {

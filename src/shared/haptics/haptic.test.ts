@@ -38,9 +38,9 @@ describe('ios', () => {
     expect(trigger.mock.calls[0]).toHaveLength(1);
   });
 
-  it('메인 탭이 바뀌는 순간은 가장 센 충격(impactHeavy: Core Haptics 강도 1.0, 가벼운 충격 0.3 의 3배 넘게)이다', () => {
+  it('메인 탭 전환은 중간 충격(impactMedium: Core Haptics 강도 0.6. 가장 센 1.0 은 너무 세고, 가벼운 0.3 은 약하다)이다', () => {
     haptic.tabSwitch();
-    expect(trigger.mock.calls).toEqual([['impactHeavy']]);
+    expect(trigger.mock.calls).toEqual([['impactMedium']]);
   });
 });
 

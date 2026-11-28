@@ -426,26 +426,138 @@ describe('탭 전환 — 이웃 탭 화면이 덮는다 (#216)', () => {
   });
 });
 
-// 햅틱은 밀기 도중(임계를 넘을 때)이 아니라, 사용자가 밀거나 탭 바를 눌러 탭이 실제로 바뀌는 순간에 한 번만 울린다
-describe('탭 전환 햅틱 (#230)', () => {
+// 햅틱은 탭을 바꾸기로 정해지는 순간 한 번 울린다. 덮기가 끝나 탭이 바뀔 때까지 기다리지 않는다.
+// - 망설임 없이 이어 밀면: 놓아서 바꾸기로 정해지는 순간 (8pt 딸깍에서는 아직 망설일지 몰라 울리지 않는다)
+// - 망설였으면: 화면 절반 임계를 넘는 순간 (놓기 전)
+// - 탭 바: 누른 탭으로 바뀌는 순간
+describe('탭 전환 햅틱', () => {
   afterEach(() => {
     jest.restoreAllMocks();
   });
 
-  it('밀어서 놓으면 덮기가 끝나 탭이 바뀌는 순간 한 번 울린다 (처음 그릴 때·미는 동안·놓은 직후에는 울리지 않는다)', async () => {
+  const half = () => Math.floor(windowWidth() / 2);
+
+  it('이어 밀어 놓으면 놓는 순간 한 번 울린다 (덮기가 끝나기를 기다리지 않고, 탭이 바뀔 때 또 울리지 않는다)', async () => {
     const tabSwitch = jest.spyOn(haptic, 'tabSwitch');
     await renderSignedInHome();
     const animations = holdNativeAnimations();
+    expect(tabSwitch).not.toHaveBeenCalled();
 
     await swipeFrom(tabArea('home'), { from: MIDDLE, dx: -FAR });
-    expect(tabSwitch).not.toHaveBeenCalled();
+    // 아직 덮는 중이다 (탭은 덮기가 끝나야 바뀐다)
+    expectSelected('home');
+    expect(tabSwitch).toHaveBeenCalledTimes(1);
 
     await animations.finish();
     expectSelected('schedule');
     expect(tabSwitch).toHaveBeenCalledTimes(1);
   });
 
-  it('이웃 탭이 덮었다가 되돌려 원래 탭으로 돌아가면 울리지 않는다', async () => {
+  it('망설인 손길은 화면 절반 임계를 넘는 순간 울린다 — 넘었다가 물러나 놓아 탭이 그대로여도 이미 울렸다', async () => {
+    const tabSwitch = jest.spyOn(haptic, 'tabSwitch');
+    await renderSignedInHome();
+    const animations = holdNativeAnimations();
+
+    // 60pt 에서 20pt 되돌려 망설인 뒤, 절반을 넘었다가 절반 안쪽으로 물러나 놓는다
+    await swipeFrom(tabArea('home'), {
+      from: MIDDLE,
+      path: [
+        { x: 0, y: 0 },
+        { x: -20, y: 0 },
+        { x: -40, y: 0 },
+        { x: -60, y: 0 },
+        { x: -40, y: 0 },
+        { x: -(half() + 20), y: 0 },
+        { x: -(half() - 40), y: 0 },
+      ],
+    });
+    expect(tabSwitch).toHaveBeenCalledTimes(1);
+
+    await animations.finish();
+    expectSelected('home');
+    expect(tabSwitch).toHaveBeenCalledTimes(1);
+  });
+
+  it('망설인 손길이 절반을 넘은 채로 놓아 탭이 바뀌면 넘을 때 한 번만 울린다 (놓을 때·탭이 바뀔 때 또 울리지 않는다)', async () => {
+    const tabSwitch = jest.spyOn(haptic, 'tabSwitch');
+    await renderSignedInHome();
+    const animations = holdNativeAnimations();
+
+    await swipeFrom(tabArea('home'), {
+      from: MIDDLE,
+      path: [
+        { x: 0, y: 0 },
+        { x: -20, y: 0 },
+        { x: -40, y: 0 },
+        { x: -60, y: 0 },
+        { x: -40, y: 0 },
+        { x: -(half() + 20), y: 0 },
+        { x: -(half() + 60), y: 0 },
+      ],
+    });
+    expect(tabSwitch).toHaveBeenCalledTimes(1);
+
+    await animations.finish();
+    expectSelected('schedule');
+    expect(tabSwitch).toHaveBeenCalledTimes(1);
+  });
+
+  it('망설인 손길이 절반 언저리에서 흔들려도 한 번이다. 흔들림 폭보다 크게 물러났다가 다시 넘으면 또 울린다', async () => {
+    const tabSwitch = jest.spyOn(haptic, 'tabSwitch');
+    await renderSignedInHome();
+    const animations = holdNativeAnimations();
+
+    await swipeFrom(tabArea('home'), {
+      from: MIDDLE,
+      path: [
+        { x: 0, y: 0 },
+        { x: -20, y: 0 },
+        { x: -40, y: 0 },
+        { x: -60, y: 0 },
+        { x: -40, y: 0 },
+        // 절반 ±2pt 흔들림
+        { x: -(half() + 2), y: 0 },
+        { x: -(half() - 2), y: 0 },
+        { x: -(half() + 2), y: 0 },
+        { x: -(half() - 2), y: 0 },
+        { x: -(half() + 2), y: 0 },
+        // 크게 물러났다가 다시 넘어 놓는다
+        { x: -(half() - 40), y: 0 },
+        { x: -(half() + 20), y: 0 },
+        { x: -(half() + 40), y: 0 },
+      ],
+    });
+    expect(tabSwitch).toHaveBeenCalledTimes(2);
+
+    await animations.finish();
+    expectSelected('schedule');
+    expect(tabSwitch).toHaveBeenCalledTimes(2);
+  });
+
+  it('절반을 이미 넘은 뒤에 망설이면(넘는 순간이 없다) 놓아서 바뀔 때 한 번 울린다', async () => {
+    const tabSwitch = jest.spyOn(haptic, 'tabSwitch');
+    await renderSignedInHome();
+    const animations = holdNativeAnimations();
+
+    // 절반 너머까지 이어 밀고(8pt 딸깍이라 울리지 않는다) 거기서 10pt 되돌려 망설인 채 놓는다
+    await swipeFrom(tabArea('home'), {
+      from: MIDDLE,
+      path: [
+        { x: 0, y: 0 },
+        { x: -40, y: 0 },
+        { x: -(half() + 20), y: 0 },
+        { x: -(half() + 40), y: 0 },
+        { x: -(half() + 30), y: 0 },
+      ],
+    });
+    expect(tabSwitch).toHaveBeenCalledTimes(1);
+
+    await animations.finish();
+    expectSelected('schedule');
+    expect(tabSwitch).toHaveBeenCalledTimes(1);
+  });
+
+  it('이어 밀다 망설여 되돌려 원래 탭으로 돌아가면 울리지 않는다 (처음 8pt 딸깍에서도 울리지 않는다)', async () => {
     const tabSwitch = jest.spyOn(haptic, 'tabSwitch');
     await renderSignedInHome();
     const animations = holdNativeAnimations();

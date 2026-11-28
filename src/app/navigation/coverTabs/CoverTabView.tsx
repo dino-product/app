@@ -35,6 +35,7 @@ import {
   EDGE_RETURN_MS,
   FOLLOW_BEFORE,
   FOLLOW_MS,
+  HAPTIC_REARM,
   SETTLE_MS,
   coverEasing,
   coverStyles,
@@ -192,7 +193,7 @@ export function CoverTabView({
     setLoaded([...loaded, ...missing]);
   }
 
-  /** 사용자가 밀거나 탭 바를 눌러 옮기는 탭(route key). 탭이 그리로 바뀔 때만 햅틱을 울린다 */
+  /** 사용자가 탭 바를 눌러 옮기는 탭(route key). 탭이 그리로 바뀔 때만 햅틱을 울린다 */
   const userSwitchTo = useRef<string | null>(null);
   const [feedback] = useState<TabSwitchFeedback>(() => ({
     markUserSwitch: routeKey => {
@@ -212,6 +213,11 @@ export function CoverTabView({
     let dragging = false;
     let drag: Transition | null = null;
     let follow: Follow | null = null;
+    /**
+     * 이번 손길에서 망설인 뒤 임계를 넘어 햅틱이 울렸고, 아직 흔들림 폭(HAPTIC_REARM)보다 크게 물러나지 않았다.
+     * 그동안은 임계를 다시 넘어도·놓아서 바꿔도 또 울리지 않는다
+     */
+    let rang = false;
     let lastDx = 0;
     /** 지금 따라오는 비율의 목표 (딸깍 전 0.8, 따라붙으면 1) */
     let followTarget = FOLLOW_BEFORE;
@@ -249,7 +255,8 @@ export function CoverTabView({
           ? { ...current, landing: true }
           : current,
       );
-      userSwitchTo.current = route.key;
+      // 밀기는 놓을 때 이미 울렸다. 남아 있는 탭 바 표시가 이 탭이어도 탭이 바뀔 때 또 울리지 않게 지운다
+      userSwitchTo.current = null;
       nav.dispatch({
         ...TabActions.jumpTo(route.name, route.params),
         target: now.key,
@@ -285,6 +292,7 @@ export function CoverTabView({
         dragging = true;
         drag = null;
         follow = null;
+        rang = false;
         return true;
       },
       move: (dx, switchDistance) => {
@@ -303,6 +311,7 @@ export function CoverTabView({
             side,
           );
           follow = null;
+          rang = false;
           followTarget = FOLLOW_BEFORE;
           setTransition(drag);
         }
@@ -317,6 +326,13 @@ export function CoverTabView({
         if (next.snap) {
           snapFollow(drag.motion, next.snap === 'in' ? 1 : FOLLOW_BEFORE);
         }
+        if (rang && distance < switchDistance - HAPTIC_REARM) {
+          rang = false;
+        }
+        if (next.haptic && !rang) {
+          haptic.tabSwitch();
+          rang = true;
+        }
       },
       end: (dx, commit) => {
         if (!dragging) {
@@ -329,6 +345,12 @@ export function CoverTabView({
         if (!finished) {
           return;
         }
+        // 망설임 없이 놓아 바꾸기로 정해졌다. 덮기가 끝나기를 기다리지 않고 지금 울린다
+        // (망설인 손길은 임계를 넘을 때 이미 울렸다)
+        if (commit && finished.to !== null && !rang) {
+          haptic.tabSwitch();
+        }
+        rang = false;
         busy = true;
         setTransition(current =>
           current?.motion === finished.motion
@@ -418,9 +440,9 @@ export function CoverTabView({
   useLayoutEffect(() => {
     cover.sync(transition);
   }, [cover, transition]);
-  // 사용자가 밀거나 탭 바를 눌러 옮긴 탭으로 실제로 바뀌는 순간에만 햅틱을 한 번 울린다 (#230).
-  // 미는 도중·놓기만 한 때·원래 탭으로 돌아갈 때·지금 탭을 다시 누를 때는 울리지 않는다.
-  // 다른 길(Android 뒤로가기는 시스템 햅틱이 따로 있다, 알림·화면 안 버튼)로 바뀐 탭도 울리지 않는다
+  // 탭 바로 누른 탭으로 바뀌는 순간 햅틱을 한 번 울린다. 지금 탭을 다시 누를 때와, 다른 길(Android 뒤로가기는 시스템
+  // 햅틱이 따로 있다, 알림·화면 안 버튼)로 바뀐 탭은 울리지 않는다. 밀기는 위 controller 가 바꾸기로 정해질 때 울려서,
+  // 덮기가 끝나 탭이 바뀔 때는 울리지 않는다
   const switchedFrom = useRef(state.index);
   useEffect(() => {
     if (switchedFrom.current === state.index) {

@@ -38,15 +38,17 @@ describe('coverMotion — 덮기 움직임 값 (#216)', () => {
   });
 });
 
-describe('nextFollow — 임계에서 딸깍 (#216, 보이는 따라붙기만. 햅틱은 탭이 바뀔 때)', () => {
-  it('임계를 넘는 순간 손가락 위치로 따라붙고(햅틱은 울리지 않는다), 넘은 채로는 그대로', () => {
+describe('nextFollow — 임계에서 딸깍 (#216, 햅틱은 망설인 손길이 임계를 넘을 때만)', () => {
+  it('임계를 넘는 순간 손가락 위치로 따라붙고, 넘은 채로는 그대로. 이어 미는 8pt 딸깍은 햅틱이 아니다 (놓을 때 울린다)', () => {
     const first = nextFollow(null, 9, 8);
     expect(first).toEqual({
       follow: { crossed: true, threshold: 8 },
       snap: 'in',
+      haptic: false,
     });
     expect(nextFollow(first.follow, 40, 8)).toMatchObject({
       snap: null,
+      haptic: false,
     });
   });
 
@@ -61,16 +63,28 @@ describe('nextFollow — 임계에서 딸깍 (#216, 보이는 따라붙기만. �
     });
   });
 
-  it('망설여 임계가 커지면(8 → 196) 화면은 그 자리에 있다. 새 임계를 넘으면 다시 딸깍', () => {
+  it('망설여 임계가 커지면(8 → 196) 화면은 그 자리에 있다. 새 임계를 넘으면 다시 딸깍하고 햅틱이 울린다', () => {
     const crossed = nextFollow(null, 60, 8).follow;
     const hesitated = nextFollow(crossed, 60, 196);
-    expect(hesitated).toMatchObject({ snap: null });
+    expect(hesitated).toMatchObject({ snap: null, haptic: false });
     expect(hesitated.follow.crossed).toBe(false);
     expect(nextFollow(hesitated.follow, 120, 196)).toMatchObject({
       snap: null,
+      haptic: false,
     });
     expect(nextFollow(hesitated.follow, 196, 196)).toMatchObject({
       snap: 'in',
+      haptic: true,
+    });
+  });
+
+  it('망설인 뒤 임계 안으로 돌아왔다가 다시 넘으면 또 울린다 (딸깍마다)', () => {
+    const over = nextFollow({ crossed: false, threshold: 196 }, 200, 196);
+    const back = nextFollow(over.follow, 150, 196);
+    expect(back).toMatchObject({ snap: 'out', haptic: false });
+    expect(nextFollow(back.follow, 210, 196)).toMatchObject({
+      snap: 'in',
+      haptic: true,
     });
   });
 });
