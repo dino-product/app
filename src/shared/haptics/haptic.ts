@@ -1,5 +1,6 @@
 import { Platform } from 'react-native';
 import RNHapticFeedback from 'react-native-haptic-feedback';
+import SelectionHapticIOS from '../native/NativeSelectionHapticIOS';
 
 type Kind =
   | 'notificationSuccess'
@@ -27,6 +28,15 @@ function fire(kind: Kind) {
 }
 
 const isIOS = () => Platform.OS === 'ios';
+
+// iOS 앱 모듈(UISelectionFeedbackGenerator). 모듈이 없는 빌드면 아무것도 하지 않는다
+function selectionIOS(call: 'prepare' | 'selectionChanged') {
+  try {
+    SelectionHapticIOS?.[call]();
+  } catch {
+    // 햅틱은 보조 피드백이다. 실패해도 동작을 막지 않는다
+  }
+}
 
 // 라이브러리 Android 구현은 View 상수 맵에 있는 종류만 performHapticFeedback(시스템 터치 진동 설정 준수)으로 보낸다.
 // 맵에 없는 종류는 Vibrator 폴백이라 설정을 무시하므로, 그 API 레벨의 맵에 있는 종류만 고른다.
@@ -59,6 +69,25 @@ export const haptic = {
    * 모든 API 레벨의 View 상수라 시스템 터치 진동 설정을 따른다
    */
   tabSwitch: () => fire(isIOS() ? 'impactMedium' : 'longPress'),
+  /** 날짜 휠을 손가락으로 굴리기 시작할 때. iOS 선택 생성기를 깨워 첫 틱이 늦지 않게 한다 (Android 는 할 일 없음) */
+  wheelPrepare: () => {
+    if (isIOS()) {
+      selectionIOS('prepare');
+    }
+  },
+  /**
+   * 날짜 휠을 손가락으로 굴리는 동안(관성 포함) 가운데 줄이 바뀔 때 (#241). iOS 기본 날짜 휠과 같은 틱이다.
+   * iOS 는 앱 모듈의 UISelectionFeedbackGenerator.selectionChanged (라이브러리 'selection' 은 Core Haptics 기기에서
+   * 자체 패턴이라 시스템 틱과 다르다). Android 는 시스템 휠 틱이 없어 가장 약한 틱(EFFECT_TEXTURE_TICK):
+   * API 30+ SEGMENT_TICK, 그 아래 CLOCK_TICK
+   */
+  wheelTick: () => {
+    if (isIOS()) {
+      selectionIOS('selectionChanged');
+    } else {
+      fire(androidAtLeast(30) ? 'segmentTick' : 'clockTick');
+    }
+  },
   /** 토글. iOS 는 켬/끔 구분이 없다 */
   toggle: (on: boolean) => {
     if (isIOS()) {
