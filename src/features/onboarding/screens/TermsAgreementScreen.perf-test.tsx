@@ -9,6 +9,7 @@ describe('TermsAgreementScreen 렌더 예산', () => {
       <TermsAgreementScreen
         agreement={noTermsAgreed}
         onAgreeAll={() => {}}
+        onAgreeChange={() => {}}
         onOpenTerms={() => {}}
         onBack={() => {}}
         onSignUp={() => {}}

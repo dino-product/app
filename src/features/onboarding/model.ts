@@ -44,7 +44,7 @@ export const termsList: readonly Terms[] = [
   { type: 'MARKETING', title: '혜택 이벤트 알림 수신동의', required: false },
 ];
 
-/** 모든 약관 (행 순서). '모든 약관에 동의합니다' 뒤 약관 상세가 이 순서로 보인다 */
+/** 모든 약관 (행 순서) */
 export const ALL_TERMS_TYPES: readonly TermsType[] = termsList.map(
   terms => terms.type,
 );
@@ -79,9 +79,6 @@ export function allTermsAgreedWith(agreed: boolean): TermsAgreement {
     MARKETING: agreed,
   };
 }
-
-export const isTermsType = (value: string): value is TermsType =>
-  (ALL_TERMS_TYPES as readonly string[]).includes(value);
 
 /** 필수 약관에 모두 동의해야 가입할 수 있다. 선택은 꺼져 있어도 된다 */
 export function canSignUp(agreement: TermsAgreement): boolean {

@@ -479,7 +479,9 @@ describe('App — 다시 켜기 (#113 낙관적 복원)', () => {
       });
       if (openDetail) {
         await userEvent.press(
-          screen.getByRole('button', { name: '서비스 이용약관 (필수)' }),
+          screen.getByRole('button', {
+            name: '서비스 이용약관 (필수) 전문 보기',
+          }),
         );
         await screen.findByRole('header', { name: '(필수) 서비스 이용약관' });
       }
@@ -605,7 +607,7 @@ describe('App — 쓰는 중 세션 만료 (#113)', () => {
     expect(readSignedInStep()).toBeNull();
   });
 
-  // 재동의: 필수 약관만 상세에서 다시 동의하고 마케팅(선택)은 건드리지 않는다 (#193 약관 상세 라디오)
+  // 재동의: 필수 약관만 체크 표시로 다시 동의하고 마케팅(선택)은 건드리지 않는다
   async function agreeRequiredTerms() {
     for (const name of [
       '서비스 이용약관',
@@ -613,16 +615,8 @@ describe('App — 쓰는 중 세션 만료 (#113)', () => {
       '제3자 제공 동의',
     ]) {
       await userEvent.press(
-        screen.getByRole('button', { name: `${name} (필수)` }),
+        screen.getByRole('checkbox', { name: `${name} (필수)` }),
       );
-      await screen.findByRole('header', { name: `(필수) ${name}` });
-      await userEvent.press(
-        screen.getByRole('radio', { name: `(필수) ${name}, 동의합니다` }),
-      );
-      await userEvent.press(screen.getByRole('button', { name: '뒤로 가기' }));
-      await screen.findByRole('header', {
-        name: '서비스 이용을 위해 동의가 필요해요',
-      });
     }
     await userEvent.press(screen.getByRole('button', { name: '가입하기' }));
   }
@@ -637,10 +631,10 @@ describe('App — 쓰는 중 세션 만료 (#113)', () => {
       name: '서비스 이용을 위해 동의가 필요해요',
     });
     expect(
-      screen.getByRole('button', {
+      screen.getByRole('checkbox', {
         name: '혜택 이벤트 알림 수신동의 (선택)',
       }),
-    ).toHaveAccessibilityValue({ text: '동의함' });
+    ).toBeChecked();
 
     await agreeRequiredTerms();
 

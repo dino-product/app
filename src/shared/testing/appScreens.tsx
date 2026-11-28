@@ -195,6 +195,7 @@ export const blockedScreens: [string, ReactElement][] = [
     <TermsAgreementScreen
       agreement={noTermsAgreed}
       onAgreeAll={noop}
+      onAgreeChange={noop}
       onOpenTerms={noop}
       onBack={noop}
       onSignUp={noop}

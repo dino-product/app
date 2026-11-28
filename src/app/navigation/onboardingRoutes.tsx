@@ -22,7 +22,6 @@ import { QrScanScreen } from '../../features/my/org/screens/QrScanScreen';
 import { RoleSelectScreen } from '../../features/my/org/screens/RoleSelectScreen';
 import type { CompanyCheckHandlers } from '../../features/my/org/useCompanyCheck';
 import {
-  isTermsType,
   loginMethodsFor,
   termsDetailTitle,
   termsList,
@@ -184,7 +183,7 @@ export function ProfileRegisterRoute({
 }
 
 /**
- * 가입 단계의 약관 동의 상태 (#193). 가입 약관과 약관 상세(다른 경로)가 같이 쓴다.
+ * 가입 단계의 약관 동의 상태 (#193). 가입 단계 화면 묶음에 두어 프로필 등록에 다녀와도 남는다.
  * 재동의면 서버에 남은 마케팅 동의로 미리 켜 둔다. 건드리지 않으면 그 값을 보낸다 (#113)
  */
 export function OnboardingTermsProvider({ children }: { children: ReactNode }) {
@@ -205,11 +204,10 @@ export function TermsAgreementRoute({
   const { agreedToTerms } = useAuth();
   const profile = useAccountProfile();
   const titleRef = useFocusTitleOnOpen(navigation);
-  // 동의 상태는 가입 단계 묶음(OnboardingTermsProvider)에 있다. 약관 상세에서 고른 라디오가 여기로 돌아온다 (#193)
+  // 동의 상태는 가입 단계 묶음(OnboardingTermsProvider)에 있다. 이 화면의 체크로만 바꾸고, 약관 상세는 읽기만 한다
   const terms = useTermsAgreement();
   const openTerms = useCallback(
-    (types: readonly TermsType[]) =>
-      navigation.navigate('TermsDetail', { types }),
+    (type: TermsType) => navigation.navigate('TermsDetail', { types: [type] }),
     [navigation],
   );
   // 약관 단계를 보는 동안(가입 약관, 또는 그 위에 쌓인 약관 상세 #193) 서버 단계가 PROFILE 로 돌아가면 프로필 등록으로 간다.
@@ -246,6 +244,7 @@ export function TermsAgreementRoute({
       titleRef={titleRef}
       agreement={terms.agreement}
       onAgreeAll={terms.agreeAll}
+      onAgreeChange={terms.choose}
       onOpenTerms={openTerms}
       submitting={agree.isPending}
       onBack={() => navigation.goBack()}
@@ -266,14 +265,13 @@ export function TermsAgreementRoute({
   );
 }
 
-// 가입 약관 상세 (#193, Figma 약관 상세 페이지 51019:16927). 전문 아래 라디오로 고른 동의가 가입 약관의 체크가 된다.
-// 여러 약관이면('모든 약관에 동의합니다') 행 순서로 한 페이지에 차례로 보인다
+// 가입 약관 상세 (#193, Figma 약관 상세 페이지 51019:16927). 가입 약관의 이름·> 로 열어 전문을 읽기만 한다.
+// 동의는 바꾸지 않는다: 동의하지 않은 채 열면 돌아가서도 동의하지 않은 채다
 export function SignUpTermsDetailRoute({
   navigation,
   route,
 }: OnboardingScreenProps<'TermsDetail'>) {
   const titleRef = useFocusTitleOnOpen(navigation);
-  const { agreement, choose } = useTermsAgreement();
   const { types } = route.params;
   const sections = useMemo<readonly TermsDetailSection[]>(
     () =>
@@ -287,21 +285,10 @@ export function SignUpTermsDetailRoute({
         })),
     [types],
   );
-  // 상세는 약관을 문자열 키로 알린다. 가입 약관 종류만 받는다
-  const chooseTerms = useCallback(
-    (key: string, agreed: boolean) => {
-      if (isTermsType(key)) {
-        choose(key, agreed);
-      }
-    },
-    [choose],
-  );
 
   return (
     <TermsDetailScreen
       sections={sections}
-      agreement={agreement}
-      onAgreeChange={chooseTerms}
       standalone
       titleRef={titleRef}
       onBack={() => navigation.goBack()}

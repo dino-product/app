@@ -1,7 +1,11 @@
-import { render, screen, userEvent } from '@testing-library/react-native';
+import {
+  render,
+  screen,
+  userEvent,
+  within,
+} from '@testing-library/react-native';
 import { useState } from 'react';
 import {
-  ALL_TERMS_TYPES,
   allTermsAgreedWith,
   noTermsAgreed,
   type TermsAgreement,
@@ -10,7 +14,8 @@ import {
 import { TermsAgreementScreen } from './TermsAgreementScreen';
 
 // 가입 약관 (Figma 3284:22327 빈 / 3278:19869 전체 체크). 동의 상태는 경로가 들고 있고(약관 상세와 함께 쓴다),
-// 화면은 그 상태를 그리고 바꾼다. 여기서는 경로처럼 상태를 들고 있는 틀로 그린다 (#193)
+// 화면은 그 상태를 그리고 바꾼다. 여기서는 경로처럼 상태를 들고 있는 틀로 그린다.
+// 체크 표시는 그 약관의 동의를 켜고 끄고, 이름·> 는 그 약관 상세를 연다. '모든 약관에 동의합니다' 는 상세를 열지 않는다
 async function renderTerms({
   initial = noTermsAgreed,
   submitting = false,
@@ -18,7 +23,7 @@ async function renderTerms({
   const props = {
     onBack: jest.fn(),
     onSignUp: jest.fn(),
-    onOpenTerms: jest.fn<void, [readonly TermsType[]]>(),
+    onOpenTerms: jest.fn<void, [TermsType]>(),
   };
   function Route() {
     const [agreement, setAgreement] = useState(initial);
@@ -26,6 +31,9 @@ async function renderTerms({
       <TermsAgreementScreen
         agreement={agreement}
         onAgreeAll={agreed => setAgreement(allTermsAgreedWith(agreed))}
+        onAgreeChange={(type, agreed) =>
+          setAgreement(current => ({ ...current, [type]: agreed }))
+        }
         submitting={submitting}
         {...props}
       />
@@ -42,9 +50,11 @@ const rows = [
   '혜택 이벤트 알림 수신동의 (선택)',
 ] as const;
 
-const row = (name: string) => screen.getByRole('button', { name });
-const AGREED = { text: '동의함' };
-const NOT_AGREED = { text: '동의 안 함' };
+/** 약관 행의 체크 표시 (동의를 켜고 끈다) */
+const check = (name: string) => screen.getByRole('checkbox', { name });
+/** 약관 행의 이름·> (그 약관 상세를 연다) */
+const open = (name: string) =>
+  screen.getByRole('button', { name: `${name} 전문 보기` });
 const allAgree = () =>
   screen.getByRole('checkbox', { name: '모든 약관에 동의합니다.' });
 const signUp = () => screen.getByRole('button', { name: '가입하기' });
@@ -67,58 +77,95 @@ describe('TermsAgreementScreen', () => {
     ).toBeOnTheScreen();
     expect(allAgree()).not.toBeChecked();
     for (const name of rows) {
-      expect(row(name)).toHaveAccessibilityValue(NOT_AGREED);
+      expect(check(name)).not.toBeChecked();
+      expect(open(name)).toBeOnTheScreen();
     }
     expect(signUp()).toBeDisabled();
-    expect(
-      screen.queryByRole('button', { name: /위치기반/ }),
-    ).not.toBeOnTheScreen();
+    expect(screen.queryByText(/위치기반/)).not.toBeOnTheScreen();
   });
 
-  it("'서비스 이용약관 (필수)' 등 항목을 누르면 동의하지 않은 채로 그 약관 상세를 연다", async () => {
+  it('약관의 체크 표시를 누르면 상세를 열지 않고 그 약관만 동의로 켜고, 다시 누르면 끈다', async () => {
     const { onOpenTerms } = await renderTerms();
 
-    await userEvent.press(row('서비스 이용약관 (필수)'));
+    await userEvent.press(check('서비스 이용약관 (필수)'));
 
-    expect(onOpenTerms).toHaveBeenCalledWith(['SERVICE']);
-    expect(row('서비스 이용약관 (필수)')).toHaveAccessibilityValue(NOT_AGREED);
-    expect(signUp()).toBeDisabled();
+    expect(check('서비스 이용약관 (필수)')).toBeChecked();
+    expect(check('개인정보 처리방침 (필수)')).not.toBeChecked();
+    expect(onOpenTerms).not.toHaveBeenCalled();
 
-    await userEvent.press(row('혜택 이벤트 알림 수신동의 (선택)'));
-    expect(onOpenTerms).toHaveBeenLastCalledWith(['MARKETING']);
+    await userEvent.press(check('서비스 이용약관 (필수)'));
+
+    expect(check('서비스 이용약관 (필수)')).not.toBeChecked();
+    expect(onOpenTerms).not.toHaveBeenCalled();
   });
 
-  it("'모든 약관에 동의합니다'를 누르면 모든 약관을 동의한 채로 모든 약관 상세를 연다", async () => {
+  it('(필수) 셋을 체크 표시로 동의하면 가입하기가 켜진다', async () => {
+    await renderTerms();
+
+    for (const name of rows.slice(0, 3)) {
+      await userEvent.press(check(name));
+    }
+
+    expect(check('혜택 이벤트 알림 수신동의 (선택)')).not.toBeChecked();
+    expect(allAgree()).not.toBeChecked();
+    expect(signUp()).toBeEnabled();
+  });
+
+  it('약관 이름이나 > 를 누르면 동의는 그대로 두고 그 약관 상세를 연다', async () => {
+    const { onOpenTerms } = await renderTerms();
+
+    // 이름과 > 가 한 버튼 안에 있다
+    expect(
+      within(open('서비스 이용약관 (필수)')).getByText(/서비스 이용약관/),
+    ).toBeOnTheScreen();
+    await userEvent.press(open('서비스 이용약관 (필수)'));
+
+    expect(onOpenTerms).toHaveBeenCalledWith('SERVICE');
+    expect(check('서비스 이용약관 (필수)')).not.toBeChecked();
+    expect(signUp()).toBeDisabled();
+
+    await userEvent.press(open('혜택 이벤트 알림 수신동의 (선택)'));
+    expect(onOpenTerms).toHaveBeenLastCalledWith('MARKETING');
+  });
+
+  it("'모든 약관에 동의합니다'를 누르면 상세를 열지 않고 모든 약관의 체크를 바로 켠다", async () => {
     const { onOpenTerms } = await renderTerms();
 
     await userEvent.press(allAgree());
 
-    // 상세에서 모두 동의된 채로 보이는 것은 App.onboarding.test 가 본다
-    expect(onOpenTerms).toHaveBeenCalledTimes(1);
-    expect(onOpenTerms).toHaveBeenCalledWith(ALL_TERMS_TYPES);
+    expect(onOpenTerms).not.toHaveBeenCalled();
     for (const name of rows) {
-      expect(row(name)).toHaveAccessibilityValue(AGREED);
+      expect(check(name)).toBeChecked();
     }
     expect(allAgree()).toBeChecked();
     expect(signUp()).toBeEnabled();
   });
 
-  it('모두 동의한 채 모든 약관에 동의합니다를 누르면 모두 끄고 상세는 열지 않는다', async () => {
+  it("모두 동의한 채 '모든 약관에 동의합니다'를 누르면 모두 끄고 상세는 열지 않는다", async () => {
     const { onOpenTerms } = await renderTerms({ initial: allAgreed });
 
     await userEvent.press(allAgree());
 
     for (const name of rows) {
-      expect(row(name)).toHaveAccessibilityValue(NOT_AGREED);
+      expect(check(name)).not.toBeChecked();
     }
     expect(onOpenTerms).not.toHaveBeenCalled();
     expect(signUp()).toBeDisabled();
   });
 
+  it("체크 표시로 하나를 끄면 '모든 약관에 동의합니다' 도 꺼진다", async () => {
+    await renderTerms({ initial: allAgreed });
+
+    await userEvent.press(check('혜택 이벤트 알림 수신동의 (선택)'));
+
+    expect(allAgree()).not.toBeChecked();
+    expect(signUp()).toBeEnabled();
+  });
+
   it('(필수) 약관 중 하나라도 동의하지 않으면 가입하기가 비활성이다', async () => {
     await renderTerms({ initial: { ...allAgreed, THIRD_PARTY: false } });
 
-    expect(row('제3자 제공 동의 (필수)')).toHaveAccessibilityValue(NOT_AGREED);
+    expect(check('제3자 제공 동의 (필수)')).not.toBeChecked();
     expect(allAgree()).not.toBeChecked();
     expect(signUp()).toBeDisabled();
   });
