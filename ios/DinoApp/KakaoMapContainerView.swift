@@ -13,6 +13,9 @@ import os
 ///   준비 알림은 지도 뷰가 붙고 인증 결과가 성공으로 온 뒤에만 보낸다 (#223). 그 전엔 JS 가 회색 자리로 덮어 둔다.
 ///   201·202 는 토큰 없이 통과한 것이라 이 조건으로도 타일 없는 지도를 막지 못한다 — 기기 로그로 가린다
 ///   (SDK 자체 로그 'Authentication Passed..[코드]'·'Passed2', 이 파일의 KakaoMap 로그)
+/// - 축척은 정수 줌 레벨이 아니라 '1pt 당 m'로 받는다 (#240). 지도 크기 × 축척만큼의 범위를 SDK 영역 맞추기
+///   (CameraUpdate.make(area:))로 보인다. 크기를 바꾸면 SDK 가 레벨을 다시 계산하므로(줌 16 이 수십 m 폭으로 보였다)
+///   크기를 맞춘 다음에 맞추고, 이동이 끝나면 실제 축척을 KakaoMap 로그로 남긴다
 ///
 /// ObjC 헤더(DinoApp-Swift.h)에 SDK 타입이 드러나지 않게, 공개 면은 기본 타입과 블록만 쓴다.
 @objc public final class KakaoMapContainerView: UIView {
@@ -34,9 +37,9 @@ import os
     fatalError("init(coder:) is not supported")
   }
 
-  /// 가운데 좌표와 줌. 처음이면 지도를 준비하고, 이미 그렸으면 가운데·마커만 옮긴다
-  @objc public func setCenter(latitude: Double, longitude: Double, zoomLevel: Int) {
-    engine.setCenter(latitude: latitude, longitude: longitude, zoomLevel: zoomLevel)
+  /// 가운데 좌표와 축척(1pt 당 m). 처음이면 지도를 준비하고, 이미 그렸으면 범위를 다시 맞추고 마커를 옮긴다
+  @objc public func setCenter(latitude: Double, longitude: Double, metersPerPoint: Double) {
+    engine.setCenter(latitude: latitude, longitude: longitude, metersPerPoint: metersPerPoint)
   }
 
   /// 뷰가 내려간다. 엔진을 멈추고 자원을 놓는다 (상세를 들락날락해도 메모리가 쌓이지 않게)
@@ -59,7 +62,7 @@ import os
 }
 
 /// SDK 엔진과 이벤트 delegate. 공개 클래스와 떼어 두어 생성 헤더에 SDK 프로토콜이 나오지 않게 한다
-private final class KakaoMapEngine: NSObject, MapControllerDelegate {
+private final class KakaoMapEngine: NSObject, MapControllerDelegate, KakaoMapEventDelegate {
   private static let viewName = "mapview"
   private static let poiStyleID = "work-location-marker"
   private static let layerID = "work-location"
@@ -68,6 +71,10 @@ private final class KakaoMapEngine: NSObject, MapControllerDelegate {
   /// 앱 키가 없어 SDK 를 켜지 않았다
   private static let noAppKeyError = -2
   private static let unknownError = -1
+  /// 영역을 맞추기 전 첫 카메라 레벨. 맞추기 전 화면은 JS 회색 자리가 덮으므로 어림값이면 된다
+  private static let initialLevel = 15
+  /// 위도 1도의 길이(m, 구면 근사). 범위가 수백 m 라 이 근사로 충분하다
+  private static let metersPerDegree = 111_195.0
   private static var sdkInitialized = false
   /// Release 빌드에서도 Console.app(기기 로그)으로 인증 결과를 볼 수 있게 남긴다 (#223)
   private static let log = Logger(
@@ -77,7 +84,8 @@ private final class KakaoMapEngine: NSObject, MapControllerDelegate {
   private let container = KMViewContainer()
   private var controller: KMController?
   private var center: MapPoint?
-  private var zoomLevel = 16
+  /// 화면 1pt 에 담길 실제 거리(m). JS 가 Figma 축척을 넘긴다 (#240)
+  private var metersPerPoint = 0.0
   private var poi: Poi?
   private var attached = false
   private var appActive = UIApplication.shared.applicationState == .active
@@ -98,13 +106,13 @@ private final class KakaoMapEngine: NSObject, MapControllerDelegate {
     host.addSubview(container)
   }
 
-  func setCenter(latitude: Double, longitude: Double, zoomLevel: Int) {
+  func setCenter(latitude: Double, longitude: Double, metersPerPoint: Double) {
     guard !destroyed else { return }
     let point = MapPoint(longitude: longitude, latitude: latitude)
     center = point
-    self.zoomLevel = zoomLevel
+    self.metersPerPoint = metersPerPoint
     if let map = kakaoMap {
-      map.moveCamera(CameraUpdate.make(target: point, zoomLevel: zoomLevel, mapView: map))
+      fitCamera(map)
       poi?.position = point
       return
     }
@@ -124,6 +132,7 @@ private final class KakaoMapEngine: NSObject, MapControllerDelegate {
     destroyed = true
     stopObserving()
     poi = nil
+    kakaoMap?.eventDelegate = nil
     if let controller {
       controller.pauseEngine()
       controller.resetEngine()
@@ -219,13 +228,17 @@ private final class KakaoMapEngine: NSObject, MapControllerDelegate {
     controller?.addView(
       MapviewInfo(
         viewName: Self.viewName, viewInfoName: "map", defaultPosition: center,
-        defaultLevel: zoomLevel))
+        defaultLevel: Self.initialLevel))
   }
 
   func addViewSucceeded(_ viewName: String, viewInfoName: String) {
     guard let map = kakaoMap, let center else { return }
+    // 크기 변경을 마친 알림(kakaoMapDidResized)을 받아 축척을 다시 맞춘다 (#240)
+    map.eventDelegate = self
     // 레이아웃이 addView 보다 먼저 끝나면 크기 변경을 받지 못하므로 여기서 다시 맞춘다 (KakaoMapsSDK View Controls)
     map.viewRect = container.bounds
+    // 크기를 맞추면 SDK 가 레벨을 다시 계산하므로, 그 뒤에 축척대로 범위를 맞춘다 (#240)
+    fitCamera(map)
     // 표시용: 이동·확대·축소·회전·기울이기 제스처를 모두 끈다
     let gestures: [GestureType] = [
       .doubleTapZoomIn, .twoFingerTapZoomOut, .pan, .rotate, .zoom, .tilt, .longTapAndDrag,
@@ -244,7 +257,9 @@ private final class KakaoMapEngine: NSObject, MapControllerDelegate {
   }
 
   func containerDidResized(_ size: CGSize) {
-    kakaoMap?.viewRect = CGRect(origin: .zero, size: size)
+    guard let map = kakaoMap else { return }
+    map.viewRect = CGRect(origin: .zero, size: size)
+    fitCamera(map)
   }
 
   func authenticationSucceeded() {
@@ -262,6 +277,71 @@ private final class KakaoMapEngine: NSObject, MapControllerDelegate {
     Self.log.error(
       "카카오맵 인증 실패 code=\(errorCode, privacy: .public) desc=\(desc, privacy: .public)")
     fail(errorCode)
+  }
+
+  // MARK: KakaoMapEventDelegate
+
+  /// SDK 가 지도 크기 변경(과 그에 따른 레벨 재계산)을 마쳤다. 그 위에 축척대로 다시 맞춘다 (#240)
+  func kakaoMapDidResized(_ kakaoMap: KakaoMap) {
+    guard !destroyed else { return }
+    fitCamera(kakaoMap)
+  }
+
+  // MARK: 축척 (#240)
+
+  /// 지도 크기(pt) × 축척만큼의 범위가 화면에 가득 차게 카메라를 옮긴다. 크기를 맞춘 다음에 부른다
+  private func fitCamera(_ map: KakaoMap) {
+    guard let center, metersPerPoint > 0 else { return }
+    let size = map.viewRect.size
+    guard size.width > 0, size.height > 0 else { return }
+    let area = Self.area(
+      around: center.wgsCoord,
+      width: Double(size.width) * metersPerPoint,
+      height: Double(size.height) * metersPerPoint)
+    map.moveCamera(CameraUpdate.make(area: area)) { [weak self, weak map] in
+      DispatchQueue.main.async {
+        guard let engine = self, let map, !engine.destroyed else { return }
+        engine.logScale(of: map)
+      }
+    }
+  }
+
+  /// 실제로 보이는 축척을 기기 로그로 남긴다. Release 빌드에서도 Console.app·log collect 로 Figma 축척과 대조한다
+  private func logScale(of map: KakaoMap) {
+    let rect = map.viewRect
+    guard rect.width > 0, rect.height > 0 else { return }
+    // 가장자리는 범위 밖으로 칠 수 있어 가운데 줄의 1/4–3/4 지점(폭의 절반)으로 잰다
+    let left = map.getPosition(CGPoint(x: rect.width / 4, y: rect.height / 2)).wgsCoord
+    let right = map.getPosition(CGPoint(x: rect.width * 3 / 4, y: rect.height / 2)).wgsCoord
+    let span = Double(rect.width) / 2
+    let meters = Self.distance(left, right)
+    let target = metersPerPoint
+    let level = map.zoomLevel
+    Self.log.notice(
+      "작업 위치 지도 축척 \(meters / span, format: .fixed(precision: 3), privacy: .public) m/pt (\(span, format: .fixed(precision: 0), privacy: .public)pt 에 \(meters, format: .fixed(precision: 0), privacy: .public)m, 목표 \(target, format: .fixed(precision: 3), privacy: .public) m/pt, 레벨 \(level, privacy: .public))"
+    )
+  }
+
+  /// 가운데에서 동서 width·남북 height(m) 범위
+  private static func area(around center: GeoCoordinate, width: Double, height: Double)
+    -> AreaRect
+  {
+    let dLat = height / 2 / metersPerDegree
+    let dLng = width / 2 / (metersPerDegree * cos(center.latitude * .pi / 180))
+    return AreaRect(
+      southWest: MapPoint(longitude: center.longitude - dLng, latitude: center.latitude - dLat),
+      northEast: MapPoint(longitude: center.longitude + dLng, latitude: center.latitude + dLat))
+  }
+
+  /// 두 지점 사이 거리(m, 하버사인)
+  private static func distance(_ a: GeoCoordinate, _ b: GeoCoordinate) -> Double {
+    let radius = metersPerDegree * 180 / .pi
+    let dLat = (b.latitude - a.latitude) * .pi / 180
+    let dLng = (b.longitude - a.longitude) * .pi / 180
+    let h =
+      sin(dLat / 2) * sin(dLat / 2)
+      + cos(a.latitude * .pi / 180) * cos(b.latitude * .pi / 180) * sin(dLng / 2) * sin(dLng / 2)
+    return 2 * radius * asin(min(1, sqrt(h)))
   }
 
   /// 지도 뷰가 붙고 인증 성공 콜백이 왔으며 실패·해제 전일 때 한 번만 알린다 (#223)

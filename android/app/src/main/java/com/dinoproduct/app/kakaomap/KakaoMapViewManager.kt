@@ -26,7 +26,8 @@ class KakaoMapViewManager :
 
   override fun setLongitude(view: KakaoMapContainer, value: Double) = view.setLongitude(value)
 
-  override fun setZoomLevel(view: KakaoMapContainer, value: Int) = view.setZoomLevel(value)
+  override fun setMetersPerPoint(view: KakaoMapContainer, value: Double) =
+      view.setMetersPerPoint(value)
 
   override fun setCornerRadius(view: KakaoMapContainer, value: Float) =
       view.setCornerRadius(value)
@@ -34,7 +35,7 @@ class KakaoMapViewManager :
   override fun setCornerMaskColor(view: KakaoMapContainer, value: Int?) =
       view.setCornerMaskColor(value)
 
-  // 좌표·줌이 한 번에 다 들어온 뒤 지도를 시작한다 (시작 위치를 KakaoMapReadyCallback 이 읽는다)
+  // 좌표·축척이 한 번에 다 들어온 뒤 지도를 시작한다 (시작 위치를 KakaoMapReadyCallback 이 읽는다)
   override fun onAfterUpdateTransaction(view: KakaoMapContainer) {
     super.onAfterUpdateTransaction(view)
     view.commitProps()

@@ -34,11 +34,11 @@ const specName = mustMatch(
 const code = text =>
   text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
 
-// Swift 함수 본문. `func 이름(` 뒤 첫 `{` 부터 짝이 맞는 `}` 까지 (들여쓰기·줄바꿈 서식에 기대지 않는다)
-function swiftFuncBody(source, name) {
-  const start = source.search(new RegExp(`func ${name}\\(`));
+// 함수 본문. `func 이름(`(Swift)·`fun 이름(`(Kotlin) 뒤 첫 `{` 부터 짝이 맞는 `}` 까지 (들여쓰기·줄바꿈 서식에 기대지 않는다)
+function swiftFuncBody(source, name, keyword = 'func') {
+  const start = source.search(new RegExp(`\\b${keyword} ${name}\\(`));
   if (start < 0) {
-    throw new Error(`func ${name} 를 찾지 못했다`);
+    throw new Error(`${keyword} ${name} 를 찾지 못했다`);
   }
   const open = source.indexOf('{', start);
   let depth = 0;
@@ -52,7 +52,18 @@ function swiftFuncBody(source, name) {
       }
     }
   }
-  throw new Error(`func ${name} 본문이 닫히지 않았다`);
+  throw new Error(`${keyword} ${name} 본문이 닫히지 않았다`);
+}
+
+const kotlinFunBody = (source, name) => swiftFuncBody(source, name, 'fun');
+
+// 소스에서 처음 나오는 needle 을 감싼 함수 이름 (func·fun 둘 다)
+function enclosingFunc(source, needle) {
+  const at = source.indexOf(needle);
+  if (at < 0) {
+    throw new Error(`${needle} 를 찾지 못했다`);
+  }
+  return [...source.slice(0, at).matchAll(/\bfunc? (\w+)\(/g)].pop()[1];
 }
 
 describe('카카오맵 SDK 의존성 (#67)', () => {
@@ -151,19 +162,19 @@ describe('Android 지도 네이티브 뷰 연결 (#67)', () => {
 
   // KakaoMapReadyCallback 은 Java 클래스라 getZoomLevel() 이 콜백 안에서 zoomLevel 프로퍼티로 보인다.
   // 바깥 필드를 이름만으로 읽으면 콜백 자신의 getter 를 다시 불러 StackOverflowError 로 앱이 꺼진다 (리뷰 #165)
-  it('지도 준비 콜백 안에서는 바깥 좌표·줌을 this@KakaoMapContainer 로 읽는다', () => {
+  it('지도 준비 콜백 안에서는 바깥 좌표를 this@KakaoMapContainer 로 읽는다', () => {
     const callback = mustMatch(
       code(read(CONTAINER)),
       /object : KakaoMapReadyCallback\(\) \{([\s\S]*?)override fun onMapReady/,
       '지도 준비 콜백',
     )[1];
     const bare = callback.match(
-      /(?<!this@KakaoMapContainer\.)\b(zoomLevel|latitude|longitude)\b/g,
+      /(?<!this@KakaoMapContainer\.)\b(zoomLevel|latitude|longitude|metersPerPoint)\b/g,
     );
 
     expect(bare).toBeNull();
-    expect(callback).toContain('this@KakaoMapContainer.zoomLevel');
     expect(callback).toContain('this@KakaoMapContainer.latitude');
+    expect(callback).toContain('this@KakaoMapContainer.longitude');
   });
 
   // 네이티브 라이브러리는 armeabi-v7a·arm64-v8a 뿐이다. 지도를 만들지 못하는 기기에서도 화면이 깨지지 않고 회색 자리로 둔다
@@ -409,6 +420,130 @@ describe('iOS 지도 네이티브 뷰 연결 (#67)', () => {
       expect(sources).toContain(buildFile);
     },
   );
+});
+
+// #240 정수 줌 레벨(16)로는 실기기에서 수십 m 폭만 보였다 (SDK 는 뷰 크기를 맞출 때 레벨을 다시 계산한다).
+// JS 는 Figma 축척(1pt 당 m)을 넘기고, 네이티브는 지도 크기 × 축척만큼의 범위를 SDK 영역 맞추기로 보인다.
+// 실제로 그렇게 보이는지는 Release 빌드의 기기 로그(1pt 당 m)로 확인한다
+describe('작업 위치 지도 축척 (#240)', () => {
+  it('스펙은 정수 줌 레벨 대신 1pt 당 미터(metersPerPoint)를 받는다', () => {
+    const spec = code(read(SPEC));
+
+    expect(spec).toMatch(/\bmetersPerPoint: CodegenTypes\.Double;/);
+    expect(spec).not.toMatch(/\bzoomLevel\b/);
+  });
+
+  describe('iOS', () => {
+    const swift = code(read(IOS_MAP));
+    const engine = swift.slice(swift.indexOf('class KakaoMapEngine'));
+    const fit = () => enclosingFunc(engine, 'CameraUpdate.make(area:');
+
+    it('Fabric 컴포넌트가 metersPerPoint 를 지도에 넘긴다', () => {
+      const component = code(read(IOS_COMPONENT));
+
+      expect(component).toContain('newMapProps.metersPerPoint');
+      expect(component).not.toMatch(/zoomLevel/);
+    });
+
+    it('정수 줌으로 카메라를 옮기지 않고 영역 맞추기를 쓴다', () => {
+      expect(engine).not.toMatch(/CameraUpdate\.make\([^)]*zoomLevel:/);
+      expect(swiftFuncBody(engine, fit())).toMatch(/\bmetersPerPoint\b/);
+    });
+
+    // 크기를 바꾸면 SDK 가 레벨을 다시 계산하므로, 크기를 맞춘 다음에 영역을 맞춘다
+    it.each(['addViewSucceeded', 'containerDidResized'])(
+      '%s 에서 지도 크기(viewRect)를 맞춘 뒤 영역을 맞춘다',
+      callback => {
+        const body = swiftFuncBody(engine, callback);
+        const resize = body.indexOf('viewRect =');
+
+        expect(resize).toBeGreaterThan(-1);
+        expect(body.indexOf(`${fit()}(`)).toBeGreaterThan(resize);
+      },
+    );
+
+    // viewRect 를 넣은 직후 맞추면 SDK 의 레벨 재계산이 나중에 덮어쓸 수 있다. 크기 변경을 마친 뒤 알림에서도 맞춘다
+    it('SDK 가 지도 크기 변경을 마친 뒤(kakaoMapDidResized) 다시 맞춘다', () => {
+      expect(engine).toMatch(
+        /^class KakaoMapEngine: [^{]*\bKakaoMapEventDelegate\b/,
+      );
+      const added = swiftFuncBody(engine, 'addViewSucceeded');
+      expect(added).toMatch(/\.eventDelegate = self\b/);
+      expect(added.indexOf('.eventDelegate = self')).toBeLessThan(
+        added.indexOf('viewRect ='),
+      );
+      expect(swiftFuncBody(engine, 'kakaoMapDidResized')).toContain(
+        `${fit()}(`,
+      );
+    });
+
+    it('이미 그린 지도에 새 좌표가 오면 영역을 다시 맞춘다', () => {
+      expect(swiftFuncBody(engine, 'setCenter')).toContain(`${fit()}(`);
+    });
+
+    it('카메라 이동이 끝나면 실제 축척(1pt 당 m)을 기기 로그로 남긴다', () => {
+      const measure = enclosingFunc(engine, 'getPosition(');
+      const fitBody = swiftFuncBody(engine, fit());
+
+      expect(fitBody.slice(fitBody.indexOf('moveCamera('))).toContain(
+        `${measure}(`,
+      );
+      expect(swiftFuncBody(engine, measure)).toMatch(/\blog\.notice\(/);
+    });
+  });
+
+  describe('Android', () => {
+    const container = code(read(CONTAINER));
+    const fit = () =>
+      enclosingFunc(container, 'CameraUpdateFactory.fitMapPoints(');
+
+    it('ViewManager 가 metersPerPoint 를 받고 줌 레벨은 받지 않는다', () => {
+      const manager = code(read(MANAGER));
+
+      expect(manager).toContain(
+        'override fun setMetersPerPoint(view: KakaoMapContainer, value: Double) =',
+      );
+      expect(manager).not.toMatch(/setZoomLevel/);
+    });
+
+    it('정수 줌으로 카메라를 옮기지 않고 영역 맞추기를 쓴다', () => {
+      expect(container).not.toMatch(/newCenterPosition\([^)]*,/);
+      expect(kotlinFunBody(container, fit())).toMatch(/\bmetersPerPoint\b/);
+    });
+
+    // 직접 호출과 리스너 안 호출을 따로 본다 (한쪽만 있어도 통과하지 않게)
+    it('지도가 준비되면 준비 알림 전에 영역을 맞추고, 뷰포트가 바뀌면 다시 맞춘다', () => {
+      const onReady = kotlinFunBody(container, 'onReady');
+
+      expect(onReady).toMatch(
+        new RegExp(
+          `^\\s*${fit()}\\(map\\)\\s*$[\\s\\S]*emit\\("topMapReady"`,
+          'm',
+        ),
+      );
+      expect(onReady).toMatch(
+        new RegExp(`setOnViewportChangeListener\\s*\\{[^}]*\\b${fit()}\\(`),
+      );
+    });
+
+    it('이미 그린 지도에 새 좌표가 오면 영역을 다시 맞춘다', () => {
+      expect(kotlinFunBody(container, 'commitProps')).toContain(`${fit()}(`);
+    });
+
+    it('카메라 이동이 끝나면 실제 축척(1dp 당 m)을 logcat 으로 남긴다', () => {
+      const measure = enclosingFunc(container, 'fromScreenPoint(');
+      const measureBody = kotlinFunBody(container, measure);
+
+      expect(kotlinFunBody(container, 'onReady')).toMatch(
+        new RegExp(`setOnCameraMoveEndListener\\s*\\{[^}]*\\b${measure}\\(`),
+      );
+      expect(measureBody).toMatch(/Log\.i\(\s*TAG,/);
+      // 소수점이 쉼표인 로케일에서도 같은 형식으로 남긴다
+      expect(measureBody).toContain('Locale.US');
+      // SDK 는 뷰포트 절대 좌표로 점을 받는다
+      expect(measureBody).toMatch(/fromScreenPoint\(\s*viewport\.left \+/);
+    });
+  });
 });
 
 // Figma 작업 위치 마커 (반투명 원 Ellipse 3 52×52 + 핀 fa7-solid:map-marker-alt 48×48, 3235:16286·3235:16287)

@@ -11,8 +11,11 @@ interface NativeProps extends ViewProps {
   /** 가운데 좌표 (WGS84) */
   latitude: CodegenTypes.Double;
   longitude: CodegenTypes.Double;
-  /** 카카오맵 SDK v2 줌 레벨 (클수록 확대) */
-  zoomLevel: CodegenTypes.Int32;
+  /**
+   * 축척: 화면 1pt(Android 1dp) 에 담기는 실제 거리(m). 네이티브는 지도 크기 × 이 값만큼의 범위를
+   * SDK 영역 맞추기로 보인다 (#240). 정수 줌 레벨은 SDK 가 뷰 크기를 맞출 때 다시 계산해 의도와 다르게 보였다
+   */
+  metersPerPoint: CodegenTypes.Double;
   /**
    * Android 전용. 지도는 SurfaceView 라 부모의 둥근 모서리 자르기가 먹지 않는다.
    * 이 반지름 바깥 네 귀퉁이를 cornerMaskColor 로 덮는다 (iOS 는 borderRadius·overflow 로 자른다)

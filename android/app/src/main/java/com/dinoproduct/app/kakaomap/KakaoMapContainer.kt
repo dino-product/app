@@ -24,6 +24,7 @@ import com.kakao.vectormap.KakaoMap
 import com.kakao.vectormap.KakaoMapReadyCallback
 import com.kakao.vectormap.KakaoMapSdk
 import com.kakao.vectormap.LatLng
+import com.kakao.vectormap.LatLngBounds
 import com.kakao.vectormap.MapAuthException
 import com.kakao.vectormap.MapLifeCycleCallback
 import com.kakao.vectormap.MapView
@@ -32,7 +33,14 @@ import com.kakao.vectormap.label.Label
 import com.kakao.vectormap.label.LabelOptions
 import com.kakao.vectormap.label.LabelStyle
 import com.kakao.vectormap.label.LabelStyles
+import java.util.Locale
+import kotlin.math.asin
+import kotlin.math.cos
+import kotlin.math.min
+import kotlin.math.pow
 import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.math.sqrt
 
 /**
  * 작업 위치 지도 (#67, JS 스펙 src/shared/native/KakaoMapViewNativeComponent.ts).
@@ -41,6 +49,8 @@ import kotlin.math.roundToInt
  * - SDK 초기화는 처음 지도를 그릴 때 한다 (콜드 스타트에 넣지 않는다). 앱 키는 카카오 로그인과 같은 네이티브 앱 키(리소스 kakao_app_key)
  * - 생명주기: 화면(Activity) resume/pause 에 맞춰 MapView.resume()/pause() 를 부르고, 뷰가 내려가면 finish() 로 엔진을 정리한다
  *   (부르지 않으면 크래시가 날 수 있다 — 카카오맵 SDK v2 개발 주의사항)
+ * - 축척은 정수 줌 레벨이 아니라 '1dp 당 m'로 받는다 (#240). 지도 크기 × 축척만큼의 범위를 SDK 영역 맞추기
+ *   (fitMapPoints)로 보이고, 뷰포트가 바뀌면 다시 맞춘다. 이동이 끝나면 실제 축척을 logcat 으로 남긴다
  */
 @SuppressLint("ViewConstructor")
 class KakaoMapContainer(private val reactContext: ThemedReactContext) :
@@ -48,7 +58,8 @@ class KakaoMapContainer(private val reactContext: ThemedReactContext) :
 
   private var latitude = Double.NaN
   private var longitude = Double.NaN
-  private var zoomLevel = DEFAULT_ZOOM_LEVEL
+  /** 화면 1dp 에 담길 실제 거리(m). JS 가 Figma 축척을 넘긴다 (#240) */
+  private var metersPerPoint = 0.0
 
   private var mapView: MapView? = null
   private var kakaoMap: KakaoMap? = null
@@ -84,8 +95,8 @@ class KakaoMapContainer(private val reactContext: ThemedReactContext) :
     longitude = value
   }
 
-  fun setZoomLevel(value: Int) {
-    zoomLevel = value
+  fun setMetersPerPoint(value: Double) {
+    metersPerPoint = value
   }
 
   fun setCornerRadius(valueDp: Float) {
@@ -99,7 +110,7 @@ class KakaoMapContainer(private val reactContext: ThemedReactContext) :
   }
 
   /**
-   * 한 번의 props 갱신이 끝났다. 처음이면 지도를 시작하고, 이미 그렸으면 가운데·마커만 옮긴다.
+   * 한 번의 props 갱신이 끝났다. 처음이면 지도를 시작하고, 이미 그렸으면 범위를 다시 맞추고 마커를 옮긴다.
    * (JS 는 좌표가 바뀌면 key 로 새 뷰를 만들지만, 같은 뷰에 새 좌표가 와도 맞게 둔다)
    */
   fun commitProps() {
@@ -110,9 +121,8 @@ class KakaoMapContainer(private val reactContext: ThemedReactContext) :
     if (mapView == null) {
       start()
     } else if (map != null) {
-      val center = LatLng.from(latitude, longitude)
-      map.moveCamera(CameraUpdateFactory.newCenterPosition(center, zoomLevel))
-      marker?.moveTo(center)
+      fitCamera(map)
+      marker?.moveTo(LatLng.from(latitude, longitude))
     }
   }
 
@@ -160,7 +170,8 @@ class KakaoMapContainer(private val reactContext: ThemedReactContext) :
         override fun getPosition(): LatLng =
             LatLng.from(this@KakaoMapContainer.latitude, this@KakaoMapContainer.longitude)
 
-        override fun getZoomLevel(): Int = this@KakaoMapContainer.zoomLevel
+        // 영역을 맞추기 전 첫 레벨. 맞추기 전 화면은 JS 회색 자리가 덮으므로 어림값이면 된다
+        override fun getZoomLevel(): Int = INITIAL_ZOOM_LEVEL
 
         override fun onMapReady(map: KakaoMap) {
           post { onReady(map) }
@@ -192,7 +203,60 @@ class KakaoMapContainer(private val reactContext: ThemedReactContext) :
         map.labelManager
             ?.layer
             ?.addLabel(LabelOptions.from(LatLng.from(latitude, longitude)).setStyles(styles))
+    // 뷰포트(지도 크기)가 바뀌면 SDK 가 레벨을 다시 계산하므로 축척대로 범위를 다시 맞춘다 (#240)
+    map.setOnViewportChangeListener { changed, _ -> post { fitCamera(changed) } }
+    map.setOnCameraMoveEndListener { moved, _, _ -> post { logScale(moved) } }
+    fitCamera(map)
     emit("topMapReady", Arguments.createMap())
+  }
+
+  /** 지도 크기(dp) × 축척만큼의 범위가 화면에 가득 차게 카메라를 옮긴다 (#240) */
+  private fun fitCamera(map: KakaoMap) {
+    if (destroyed || metersPerPoint <= 0.0 || latitude.isNaN() || longitude.isNaN()) {
+      return
+    }
+    val viewport = map.viewport
+    if (viewport.width() <= 0 || viewport.height() <= 0) {
+      return
+    }
+    val density = resources.displayMetrics.density
+    val halfWidth = viewport.width() / density / 2 * metersPerPoint
+    val halfHeight = viewport.height() / density / 2 * metersPerPoint
+    val dLat = halfHeight / METERS_PER_DEGREE
+    val dLng = halfWidth / (METERS_PER_DEGREE * cos(Math.toRadians(latitude)))
+    // 생성자 인자 순서는 (북동, 남서)다 (SDK 2.15.2 LatLngBounds)
+    val bounds =
+        LatLngBounds(
+            LatLng.from(latitude + dLat, longitude + dLng),
+            LatLng.from(latitude - dLat, longitude - dLng))
+    map.moveCamera(CameraUpdateFactory.fitMapPoints(bounds, 0))
+  }
+
+  /** 실제로 보이는 축척(1dp 당 m)을 logcat 으로 남긴다. Release 빌드에서도 Figma 축척과 대조한다 (#240) */
+  private fun logScale(map: KakaoMap) {
+    if (destroyed) {
+      return
+    }
+    val viewport = map.viewport
+    if (viewport.width() <= 0 || viewport.height() <= 0) {
+      return
+    }
+    // 가장자리는 범위 밖으로 칠 수 있어 가운데 줄의 1/4–3/4 지점(폭의 절반)으로 잰다. SDK 는 뷰포트 절대 좌표로 받는다
+    val y = viewport.centerY()
+    val left = map.fromScreenPoint(viewport.left + viewport.width() / 4, y) ?: return
+    val right = map.fromScreenPoint(viewport.left + viewport.width() * 3 / 4, y) ?: return
+    val spanDp = viewport.width() / 2f / resources.displayMetrics.density
+    val meters = distance(left, right)
+    Log.i(
+        TAG,
+        String.format(
+            Locale.US,
+            "작업 위치 지도 축척 %.3f m/dp (%.0fdp 에 %.0fm, 목표 %.3f m/dp, 레벨 %d)",
+            meters / spanDp,
+            spanDp,
+            meters,
+            metersPerPoint,
+            map.zoomLevel))
   }
 
   // Figma 작업 위치 마커(반투명 원 52 + 핀 48)를 내보낸 그림. drawable-nodpi 원본(4배)을 52dp 로 줄인다
@@ -292,12 +356,25 @@ class KakaoMapContainer(private val reactContext: ThemedReactContext) :
 
   companion object {
     private const val TAG = "KakaoMap"
-    private const val DEFAULT_ZOOM_LEVEL = 16
+    private const val INITIAL_ZOOM_LEVEL = 15
+    /** 위도 1도의 길이(m, 구면 근사). 범위가 수백 m 라 이 근사로 충분하다 */
+    private const val METERS_PER_DEGREE = 111_195.0
     private const val MARKER_SIZE_DP = 52f
     private const val MARKER_ANCHOR_Y = 45.5f / 52f
     /** 앱 키가 없거나 SDK 를 켜지 못했다 (지원하지 않는 ABI 등) */
     private const val NO_SDK_ERROR = -2
     private const val UNKNOWN_ERROR = -1
+
+    /** 두 지점 사이 거리(m, 하버사인) */
+    private fun distance(a: LatLng, b: LatLng): Double {
+      val radius = METERS_PER_DEGREE * 180 / Math.PI
+      val dLat = Math.toRadians(b.latitude - a.latitude)
+      val dLng = Math.toRadians(b.longitude - a.longitude)
+      val h =
+          sin(dLat / 2).pow(2) +
+              cos(Math.toRadians(a.latitude)) * cos(Math.toRadians(b.latitude)) * sin(dLng / 2).pow(2)
+      return 2 * radius * asin(min(1.0, sqrt(h)))
+    }
 
     /** 앱 키로 SDK 를 한 번 켠다. 키가 비었으면(키 없이 만든 CI·로컬 빌드) 켜지 않는다 */
     private fun ensureSdk(context: Context): Boolean {
