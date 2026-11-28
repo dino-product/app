@@ -613,6 +613,30 @@ describe('날짜 선택 — 고르기와 적용 (#203)', () => {
     expect(monthText()).toHaveTextContent('2026년 7월');
   });
 
+  it('다른 줄로 굴린 뒤 누르면 그때 멈춘 줄 기준으로 누른 줄을 찾는다', async () => {
+    await renderHistory();
+    await userEvent.press(monthButton());
+    await settleWheel(monthWheel(), 3);
+    expect(monthText()).toHaveTextContent('2026년 4월');
+    const touched = touchedIn(monthWheel());
+
+    // 휠 위 끝에서 26 (가운데에서 두 줄 위). 안쪽 뷰는 이제 4월(3번 줄)만큼 올라가 있다
+    await swipeFrom(touched, {
+      from: { x: 200, y: 400 + 26 },
+      steps: 1,
+      rects: new Map([
+        [touched, { x: 180, y: 400 - 3 * WHEEL_ROW, width: 150, height: 526 }],
+      ]),
+    });
+
+    expect(scrollTo).toHaveBeenLastCalledWith({
+      x: 0,
+      y: 1 * WHEEL_ROW,
+      animated: true,
+    });
+    expect(monthText()).toHaveTextContent('2026년 2월');
+  });
+
   it('Android 뒤로 가기는 상자만 닫는다 (고른 달을 적용한다)', async () => {
     type Handler = Parameters<typeof BackHandler.addEventListener>[1];
     const handlers = new Set<Handler>();
