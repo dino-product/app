@@ -43,7 +43,7 @@ export type RootStackParamList = {
 export type OnboardingStackParamList = {
   ProfileRegister: undefined;
   TermsAgreement: undefined;
-  /** 가입 약관 상세 (#193). 가입 약관 행의 이름·> 로 그 약관을 열어 읽기만 한다 (여러 개면 행 순서로 이어 보인다) */
+  /** 가입 약관 상세 (#193). 가입 약관 행의 이름·> 로 그 약관을 연다. 라디오로 동의하면 돌아간다 (#246) */
   TermsDetail: { types: readonly TermsType[] };
   CompanyFind: CompanyFindParams;
   /** 회사 찾기 › QR 코드 인식 (#108) */
