@@ -69,6 +69,19 @@ const part = (testID: string) => screen.getByTestId(testID, hidden);
 const box = () => part('work-history-month-picker-box');
 const yearWheel = () => screen.getByTestId('month-picker-year-wheel', hidden);
 const monthWheel = () => screen.getByTestId('month-picker-month-wheel', hidden);
+/** 휠에서 손가락이 실제로 닿는 자리: 스크롤 뷰 안 가장 안쪽 뷰 (줄 글자 층은 터치를 받지 않는다) */
+function touchedIn(wheel: HostElement): HostElement {
+  let node = wheel;
+  for (;;) {
+    const child = node.children.find(
+      (item): item is HostElement => typeof item !== 'string',
+    );
+    if (child === undefined) {
+      return node;
+    }
+    node = child;
+  }
+}
 /** 목록 행 제목. 상자가 열린 동안은 목록이 스크린리더에서 빠져 있어 숨은 요소도 찾는다 */
 const rowTitles = () =>
   screen
@@ -555,16 +568,41 @@ describe('날짜 선택 — 고르기와 적용 (#203)', () => {
     expect(monthText()).toHaveTextContent('2026년 9월');
   });
 
+  // iOS 스크롤 뷰는 감싼 뷰가 JS 응답자면 끌기를 시작하지 않는다 (RCTScrollViewComponentView _shouldDisableScrollInteraction).
+  // 그래서 휠에 닿은 터치는 스크롤 뷰 안쪽이 응답자가 되어야 손가락으로 굴릴 수 있다 (#238)
+  it('휠을 누르거나 끌면 휠 스크롤 뷰 안쪽이 응답자가 되고, 스크롤 뷰를 감싼 뷰는 응답자가 되지 않는다', async () => {
+    await renderHistory();
+    await userEvent.press(monthButton());
+
+    for (const wheel of [yearWheel(), monthWheel()]) {
+      const inside = new Set(
+        [wheel, ...wheel.queryAll(() => true)].map(node => node.props),
+      );
+      for (const dy of [0, -2 * WHEEL_ROW]) {
+        const responder = await swipeFrom(touchedIn(wheel), {
+          from: { x: 200, y: 500 },
+          dy,
+          steps: 4,
+        });
+
+        expect(responder !== undefined && inside.has(responder)).toBe(true);
+      }
+    }
+  });
+
   it('줄을 누르면 그 줄로 굴러간다', async () => {
     await renderHistory();
     await userEvent.press(monthButton());
-    const column = screen.getByRole('adjustable', { name: '월', ...hidden });
+    const touched = touchedIn(monthWheel());
 
-    // 휠 위 끝에서 26 (가운데 87 에서 두 줄 위, Figma 위 -55.3 근처)
-    await swipeFrom(column, {
+    // 휠 위 끝(화면 400)에서 26 (가운데 87 에서 두 줄 위, Figma 위 -55.3 근처).
+    // 손가락이 닿는 스크롤 뷰 안쪽 뷰는 휠이 멈춘 9월(8번 줄)만큼 올라가 있다
+    await swipeFrom(touched, {
       from: { x: 200, y: 400 + 26 },
       steps: 1,
-      rects: new Map([[column, { x: 180, y: 400, width: 150, height: 174 }]]),
+      rects: new Map([
+        [touched, { x: 180, y: 400 - 8 * WHEEL_ROW, width: 150, height: 526 }],
+      ]),
     });
 
     expect(scrollTo).toHaveBeenLastCalledWith({
@@ -573,6 +611,30 @@ describe('날짜 선택 — 고르기와 적용 (#203)', () => {
       animated: true,
     });
     expect(monthText()).toHaveTextContent('2026년 7월');
+  });
+
+  it('다른 줄로 굴린 뒤 누르면 그때 멈춘 줄 기준으로 누른 줄을 찾는다', async () => {
+    await renderHistory();
+    await userEvent.press(monthButton());
+    await settleWheel(monthWheel(), 3);
+    expect(monthText()).toHaveTextContent('2026년 4월');
+    const touched = touchedIn(monthWheel());
+
+    // 휠 위 끝에서 26 (가운데에서 두 줄 위). 안쪽 뷰는 이제 4월(3번 줄)만큼 올라가 있다
+    await swipeFrom(touched, {
+      from: { x: 200, y: 400 + 26 },
+      steps: 1,
+      rects: new Map([
+        [touched, { x: 180, y: 400 - 3 * WHEEL_ROW, width: 150, height: 526 }],
+      ]),
+    });
+
+    expect(scrollTo).toHaveBeenLastCalledWith({
+      x: 0,
+      y: 1 * WHEEL_ROW,
+      animated: true,
+    });
+    expect(monthText()).toHaveTextContent('2026년 2월');
   });
 
   it('Android 뒤로 가기는 상자만 닫는다 (고른 달을 적용한다)', async () => {
@@ -670,7 +732,7 @@ describe('날짜 선택 — 열린 동안 멈추는 것 (#203)', () => {
 
     for (const element of [
       part('work-history-month-picker-backdrop'),
-      screen.getByRole('adjustable', { name: '연도', ...hidden }),
+      touchedIn(yearWheel()),
     ]) {
       await swipeFrom(element, {
         from: { x: 200, y: 600 },
