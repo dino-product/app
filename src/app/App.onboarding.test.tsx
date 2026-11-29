@@ -814,14 +814,46 @@ describe('App — 온보딩', () => {
     });
   });
 
-  // #193: 가입 약관 상세 페이지. 약관 이름·> 로 그 약관 하나를 열어 전문을 읽기만 한다.
-  // 동의는 가입 약관의 체크 표시·'모든 약관에 동의합니다' 로만 하고, 상세를 열고 닫아도 동의는 바뀌지 않는다
+  // #193: 가입 약관 상세 페이지. 약관 이름·> 로 그 약관 하나를 열어 전문을 읽는다.
+  // 전문 아래 라디오로도 동의한다 (#246): '동의합니다' 를 고르면 가입 약관으로 그 약관이 동의된 채 돌아간다.
+  // 라디오를 고르지 않고 닫으면 동의는 바뀌지 않는다
   describe('약관 상세 (#193)', () => {
     const TERMS_TITLE = '서비스 이용을 위해 동의가 필요해요';
     /** 약관 이름·> (상세를 연다) */
     const row = (name: string) => button(`${name} 전문 보기`);
     /** 약관 체크 표시 (동의를 켜고 끈다) */
     const check = (name: string) => screen.getByRole('checkbox', { name });
+    /** 상세 전문 아래 동의 라디오 (#246) */
+    const radio = (title: string, choice: '동의합니다' | '동의하지 않습니다') =>
+      screen.getByRole('radio', { name: `${title}, ${choice}` });
+
+    /** 약관 상세 목록(첫 약관)에서 고른 칸이 다 보인다고 알린다. last 는 라디오 칸(마지막)인지 */
+    async function viewDetailItems(
+      pick: (item: number, last: boolean) => boolean,
+    ) {
+      const lists = screen.container.queryAll(
+        node =>
+          node.type === 'RCTScrollView' &&
+          typeof node.props.onViewableItemsChanged === 'function',
+      );
+      const props = lists[lists.length - 1].props;
+      const [first] = props.data as readonly { data: readonly unknown[] }[];
+      const tokens = first.data
+        .map((_, item) => item)
+        .filter(item => pick(item, item === first.data.length - 1))
+        .map(item => ({
+          index: 1 + item,
+          key: String(1 + item),
+          item: props.getItem(props.data, 1 + item),
+          isViewable: true,
+        }));
+      await act(() =>
+        props.onViewableItemsChanged({
+          viewableItems: tokens,
+          changed: tokens,
+        }),
+      );
+    }
 
     async function openTerms() {
       const app = await launch('TERMS');
@@ -839,7 +871,7 @@ describe('App — 온보딩', () => {
       await screen.findByRole('header', { name: TERMS_TITLE });
     }
 
-    it("'서비스 이용약관 (필수)' 이름·> 를 누르면 그 상세가 열려 원격 전문을 보이고, 동의를 고르는 곳은 없다", async () => {
+    it("'서비스 이용약관 (필수)' 이름·> 를 누르면 그 상세가 열려 원격 전문과 동의 라디오를 보인다", async () => {
       const app = await openTerms();
 
       await userEvent.press(row('서비스 이용약관 (필수)'));
@@ -851,8 +883,116 @@ describe('App — 온보딩', () => {
       expect(
         app.server.callsTo('GET', termsDocumentUrl('service')),
       ).toHaveLength(1);
-      expect(screen.queryByRole('radio')).not.toBeOnTheScreen();
-      expect(screen.queryByText('약관 동의하기')).not.toBeOnTheScreen();
+      expect(radio('(필수) 서비스 이용약관', '동의합니다')).not.toBeChecked();
+      expect(
+        radio('(필수) 서비스 이용약관', '동의하지 않습니다'),
+      ).toBeChecked();
+    });
+
+    it("상세에서 '동의합니다' 를 누르면 가입 약관으로 돌아가고 그 약관이 동의돼 있다", async () => {
+      await openTerms();
+
+      await userEvent.press(row('서비스 이용약관 (필수)'));
+      await screen.findByText('제1조(service 목적)');
+      await userEvent.press(radio('(필수) 서비스 이용약관', '동의합니다'));
+
+      expect(
+        await screen.findByRole('header', { name: TERMS_TITLE }),
+      ).toBeOnTheScreen();
+      expect(header('(필수) 서비스 이용약관')).not.toBeOnTheScreen();
+      expect(check('서비스 이용약관 (필수)')).toBeChecked();
+      expect(check('개인정보 처리방침 (필수)')).not.toBeChecked();
+    });
+
+    // 상세가 닫히는 동안(native-stack 은 닫히는 화면을 끝까지 그린다) 한 번 더 눌러도 가입 약관까지 닫지 않는다
+    it("상세에서 '동의합니다' 를 빠르게 두 번 눌러도 가입 약관에 머문다", async () => {
+      await openTerms();
+
+      await userEvent.press(row('서비스 이용약관 (필수)'));
+      await screen.findByText('제1조(service 목적)');
+      const agree = radio('(필수) 서비스 이용약관', '동의합니다');
+      // 닫히는 상세가 그려져 있는 동안 두 번째 탭이 닿는다 (두 탭 사이에 화면 전환을 끝내지 않는다)
+      await act(() => {
+        fireEvent.press(agree);
+        fireEvent.press(agree);
+      });
+
+      expect(
+        await screen.findByRole('header', { name: TERMS_TITLE }),
+      ).toBeOnTheScreen();
+      expect(check('서비스 이용약관 (필수)')).toBeChecked();
+    });
+
+    it("상세에서 '약관 동의하기' 를 누르면 동의 라디오로 내려가 고른 뒤 가입 약관으로 동의된 채 돌아간다 (#218)", async () => {
+      await openTerms();
+
+      await userEvent.press(row('서비스 이용약관 (필수)'));
+      await screen.findByText('제1조(service 목적)');
+      // 테스트 렌더러는 보이는 칸을 알리지 않아 목록이 알릴 일을 대신 부른다: 전문 첫 칸이 보인다
+      await viewDetailItems(item => item === 0);
+      await userEvent.press(
+        await screen.findByRole('button', {
+          name: '(필수) 서비스 이용약관, 약관 동의하기',
+        }),
+      );
+      // 라디오 칸까지 스크롤됐다
+      await viewDetailItems((_item, last) => last);
+
+      expect(
+        await screen.findByRole('header', { name: TERMS_TITLE }),
+      ).toBeOnTheScreen();
+      expect(check('서비스 이용약관 (필수)')).toBeChecked();
+      expect(check('개인정보 처리방침 (필수)')).not.toBeChecked();
+    });
+
+    it("필수 약관을 모두 상세에서 동의하고 돌아오면 가입하기가 켜지고, 선택까지 하면 '모든 약관에 동의합니다' 도 켜진다", async () => {
+      await openTerms();
+      const agreeInDetail = async (name: string, title: string) => {
+        await userEvent.press(row(name));
+        await screen.findByRole('header', { name: title });
+        await userEvent.press(
+          await screen.findByRole('radio', { name: `${title}, 동의합니다` }),
+        );
+        await screen.findByRole('header', { name: TERMS_TITLE });
+      };
+
+      await agreeInDetail('서비스 이용약관 (필수)', '(필수) 서비스 이용약관');
+      await agreeInDetail(
+        '개인정보 처리방침 (필수)',
+        '(필수) 개인정보 처리방침',
+      );
+      await agreeInDetail('제3자 제공 동의 (필수)', '(필수) 제3자 제공 동의');
+
+      expect(button('가입하기')).toBeEnabled();
+      expect(check('모든 약관에 동의합니다.')).not.toBeChecked();
+
+      await agreeInDetail(
+        '혜택 이벤트 알림 수신동의 (선택)',
+        '(선택) 혜택 이벤트 알림 수신동의',
+      );
+
+      expect(check('모든 약관에 동의합니다.')).toBeChecked();
+    });
+
+    it("동의한 약관의 상세에서 '동의하지 않습니다' 를 누르면 동의가 꺼지고 상세에 머문다", async () => {
+      await openTerms();
+
+      await userEvent.press(check('서비스 이용약관 (필수)'));
+      await userEvent.press(row('서비스 이용약관 (필수)'));
+      await screen.findByText('제1조(service 목적)');
+      expect(radio('(필수) 서비스 이용약관', '동의합니다')).toBeChecked();
+
+      await userEvent.press(
+        radio('(필수) 서비스 이용약관', '동의하지 않습니다'),
+      );
+
+      expect(header('(필수) 서비스 이용약관')).toBeOnTheScreen();
+      expect(
+        radio('(필수) 서비스 이용약관', '동의하지 않습니다'),
+      ).toBeChecked();
+      await userEvent.press(button('뒤로 가기'));
+      await screen.findByRole('header', { name: TERMS_TITLE });
+      expect(check('서비스 이용약관 (필수)')).not.toBeChecked();
     });
 
     it('동의하지 않은 채 상세를 읽고 돌아오면 여전히 동의하지 않은 채다', async () => {

@@ -4,6 +4,7 @@ import {
   allTermsAgreedWith,
   canRegisterProfile,
   canSignUp,
+  isTermsType,
   loginMethodsFor,
   noTermsAgreed,
   termsList,
@@ -50,6 +51,7 @@ describe('약관', () => {
       'THIRD_PARTY',
       'MARKETING',
     ]);
+    expect(isTermsType('LOCATION')).toBe(false);
   });
 
   const agreeing = (...types: (keyof TermsAgreement)[]): TermsAgreement =>
@@ -80,6 +82,11 @@ describe('약관 모두 같은 값으로 (#193)', () => {
     expect(allTermsAgreedWith(false)).toEqual(noTermsAgreed);
     expect(Object.keys(allTermsAgreedWith(true))).toEqual(ALL_TERMS_TYPES);
     expect(Object.keys(noTermsAgreed)).toEqual(ALL_TERMS_TYPES);
+  });
+
+  it('약관 종류인지', () => {
+    expect(isTermsType('MARKETING')).toBe(true);
+    expect(isTermsType('service')).toBe(false);
   });
 });
 

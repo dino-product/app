@@ -22,6 +22,7 @@ import { QrScanScreen } from '../../features/my/org/screens/QrScanScreen';
 import { RoleSelectScreen } from '../../features/my/org/screens/RoleSelectScreen';
 import type { CompanyCheckHandlers } from '../../features/my/org/useCompanyCheck';
 import {
+  isTermsType,
   loginMethodsFor,
   termsDetailTitle,
   termsList,
@@ -204,7 +205,7 @@ export function TermsAgreementRoute({
   const { agreedToTerms } = useAuth();
   const profile = useAccountProfile();
   const titleRef = useFocusTitleOnOpen(navigation);
-  // 동의 상태는 가입 단계 묶음(OnboardingTermsProvider)에 있다. 이 화면의 체크로만 바꾸고, 약관 상세는 읽기만 한다
+  // 동의 상태는 가입 단계 묶음(OnboardingTermsProvider)에 있다. 이 화면의 체크와 약관 상세의 라디오(#246)가 바꾼다
   const terms = useTermsAgreement();
   const openTerms = useCallback(
     (type: TermsType) => navigation.navigate('TermsDetail', { types: [type] }),
@@ -265,13 +266,15 @@ export function TermsAgreementRoute({
   );
 }
 
-// 가입 약관 상세 (#193, Figma 약관 상세 페이지 51019:16927). 가입 약관의 이름·> 로 열어 전문을 읽기만 한다.
-// 동의는 바꾸지 않는다: 동의하지 않은 채 열면 돌아가서도 동의하지 않은 채다
+// 가입 약관 상세 (#193, Figma 약관 상세 페이지 51019:16927). 가입 약관의 이름·> 로 열어 전문을 읽는다.
+// 전문 아래 라디오(·'약관 동의하기' 앵커)로 동의를 고른다. '동의합니다' 를 고르면 가입 약관으로 동의된 채 돌아간다 (#246).
+// 라디오를 고르지 않고 닫으면 동의는 그대로다
 export function SignUpTermsDetailRoute({
   navigation,
   route,
 }: OnboardingScreenProps<'TermsDetail'>) {
   const titleRef = useFocusTitleOnOpen(navigation);
+  const { agreement, choose } = useTermsAgreement();
   const { types } = route.params;
   const sections = useMemo<readonly TermsDetailSection[]>(
     () =>
@@ -286,9 +289,26 @@ export function SignUpTermsDetailRoute({
     [types],
   );
 
+  // 상세는 약관을 문자열 키로 알린다. 가입 약관 종류만 받는다. 동의하면 가입 약관으로 돌아간다 (#246)
+  const chooseTerms = useCallback(
+    (key: string, agreed: boolean) => {
+      if (!isTermsType(key)) {
+        return;
+      }
+      choose(key, agreed);
+      // 닫히는 동안 한 번 더 눌러도 두 번 닫지 않는다: 화면의 goBack 은 맨 위 화면을 닫아 가입 약관까지 닫는다
+      if (agreed && navigation.isFocused()) {
+        navigation.goBack();
+      }
+    },
+    [choose, navigation],
+  );
+
   return (
     <TermsDetailScreen
       sections={sections}
+      agreement={agreement}
+      onAgreeChange={chooseTerms}
       standalone
       titleRef={titleRef}
       onBack={() => navigation.goBack()}
