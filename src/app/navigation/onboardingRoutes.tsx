@@ -296,7 +296,8 @@ export function SignUpTermsDetailRoute({
         return;
       }
       choose(key, agreed);
-      if (agreed) {
+      // 닫히는 동안 한 번 더 눌러도 두 번 닫지 않는다: 화면의 goBack 은 맨 위 화면을 닫아 가입 약관까지 닫는다
+      if (agreed && navigation.isFocused()) {
         navigation.goBack();
       }
     },
