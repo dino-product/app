@@ -932,8 +932,9 @@ describe('App — 온보딩', () => {
       expect(button('가입하기')).toBeDisabled();
     });
 
-    it('약관 상세에서 Android 뒤로가기를 누르면 가입 약관으로 돌아온다', async () => {
+    it('약관 상세에서 Android 뒤로가기를 누르면 가입 약관으로 돌아오고, 체크한 동의는 그대로다', async () => {
       await openTerms();
+      await userEvent.press(check('서비스 이용약관 (필수)'));
       await userEvent.press(row('서비스 이용약관 (필수)'));
       await screen.findByRole('header', { name: '(필수) 서비스 이용약관' });
 
@@ -941,6 +942,8 @@ describe('App — 온보딩', () => {
 
       expect(header(TERMS_TITLE)).toBeOnTheScreen();
       expect(header('(필수) 서비스 이용약관')).not.toBeOnTheScreen();
+      expect(check('서비스 이용약관 (필수)')).toBeChecked();
+      expect(check('개인정보 처리방침 (필수)')).not.toBeChecked();
     });
   });
 
