@@ -11,10 +11,12 @@ import KakaoMapView from '../../../shared/native/KakaoMapViewNativeComponent';
 import type { GeoPoint } from '../model';
 
 /**
- * 작업 위치 지도의 줌 레벨 (카카오맵 SDK v2, 클수록 확대). 현장 주변 1–2블록과 도로 이름이 보이는 정도로,
- * 16 에서 시작해 실기기에서 맞춘다 (#67)
+ * 작업 위치 지도의 축척: 화면 1pt 에 담기는 실제 거리(m) (#240).
+ * Figma 작업 위치 지도(3235:16283)는 카카오맵 캡처 원본 697px 를 484pt 로 줄여 쓴다. 원본 축척은 지도 속
+ * 아파트 9곳의 아이콘 위치와 좌표로 잰 1.897 m/px(한 곳씩 빼도 1.87–1.92)라 1pt ≈ 2.73m, 303pt 폭이면 약 830m 다.
+ * 정수 줌 레벨 대신 이 값을 넘기면 네이티브가 지도 크기 × 축척만큼의 범위를 보여, 기기 폭과 상관없이 Figma 와 같은 크기로 보인다
  */
-export const MAP_ZOOM_LEVEL = 16;
+export const MAP_METERS_PER_POINT = 2.73;
 
 // Figma 작업 위치 지도 (작업 상세 3235:16283, 응답 필요 상세 3463:16691): 카드 폭 그대로, 높이 202, 모서리 10
 const MAP_HEIGHT = 202;
@@ -118,7 +120,7 @@ export const WorkLocationMap = memo(function LocationMap({
           importantForAccessibility="no-hide-descendants"
           latitude={location.latitude}
           longitude={location.longitude}
-          zoomLevel={MAP_ZOOM_LEVEL}
+          metersPerPoint={MAP_METERS_PER_POINT}
           cornerRadius={MAP_RADIUS}
           cornerMaskColor={colors.white[100]}
           onMapReady={onMapReady}

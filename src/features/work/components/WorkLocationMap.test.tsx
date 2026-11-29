@@ -1,7 +1,7 @@
 import { act, render, screen, userEvent } from '@testing-library/react-native';
 import { Platform, StyleSheet } from 'react-native';
 import { colors } from '../../../shared/design-system';
-import { MAP_ZOOM_LEVEL, WorkLocationMap } from './WorkLocationMap';
+import { MAP_METERS_PER_POINT, WorkLocationMap } from './WorkLocationMap';
 
 const site = { latitude: 37.500622, longitude: 127.036456 };
 
@@ -18,20 +18,23 @@ const placeholder = () =>
   screen.queryByTestId('work-location-map-placeholder', hidden);
 
 describe('WorkLocationMap', () => {
-  it('좌표가 있으면 카카오맵 지도 뷰에 그 좌표와 줌 상수를 넘긴다', async () => {
+  it('좌표가 있으면 카카오맵 지도 뷰에 그 좌표와 Figma 축척(1pt 당 m)을 넘긴다', async () => {
     await renderMap();
 
     expect(nativeMap().type).toBe('KakaoMapView');
     expect(nativeMap().props).toMatchObject({
       latitude: 37.500622,
       longitude: 127.036456,
-      zoomLevel: MAP_ZOOM_LEVEL,
+      metersPerPoint: MAP_METERS_PER_POINT,
     });
+    // 정수 줌 레벨은 넘기지 않는다. 기기 폭·SDK 레벨 재계산과 상관없이 축척으로 맞춘다 (#240)
+    expect(nativeMap().props).not.toHaveProperty('zoomLevel');
   });
 
-  // 현장 주변 1–2블록과 도로 이름이 보이는 정도. 실기기에서 맞추되 상수 하나로 둔다
-  it('줌 레벨 상수는 SDK v2 기준 16 에서 시작한다', () => {
-    expect(MAP_ZOOM_LEVEL).toBe(16);
+  // Figma 작업 위치 지도(3235:16283)는 카카오맵 캡처 원본 697px 를 484pt 로 줄여 쓴다.
+  // 원본 축척은 지도 속 아파트 9곳의 아이콘 위치와 좌표로 잰 1.897 m/px 다 (#240)
+  it('축척 상수는 Figma 지도와 같은 1pt 당 약 2.73m 다', () => {
+    expect(MAP_METERS_PER_POINT).toBeCloseTo((1.897 * 697) / 484, 2);
   });
 
   // Figma 작업 위치 지도 (작업 상세 3235:16283, 응답 필요 3463:16691): 카드 폭 그대로, 높이 202, 모서리 10

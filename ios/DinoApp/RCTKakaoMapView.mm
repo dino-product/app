@@ -57,8 +57,10 @@ using namespace facebook::react;
   const auto &oldMapProps = *std::static_pointer_cast<const KakaoMapViewProps>(_props);
   const auto &newMapProps = *std::static_pointer_cast<const KakaoMapViewProps>(props);
   if (oldMapProps.latitude != newMapProps.latitude || oldMapProps.longitude != newMapProps.longitude ||
-      oldMapProps.zoomLevel != newMapProps.zoomLevel) {
-    [_map setCenterWithLatitude:newMapProps.latitude longitude:newMapProps.longitude zoomLevel:newMapProps.zoomLevel];
+      oldMapProps.metersPerPoint != newMapProps.metersPerPoint) {
+    [_map setCenterWithLatitude:newMapProps.latitude
+                      longitude:newMapProps.longitude
+                 metersPerPoint:newMapProps.metersPerPoint];
   }
   // 둥근 모서리는 RN 의 borderRadius·overflow 가 자른다 (cornerRadius·cornerMaskColor 는 Android SurfaceView 전용)
   [super updateProps:props oldProps:oldProps];
