@@ -84,7 +84,8 @@
     "jsSrcsDir": "src/shared/native",
     "ios": {
       "modulesProvider": {
-        "CameraPermissionIOS": "RCTCameraPermission"
+        "CameraPermissionIOS": "RCTCameraPermission",
+        "SelectionHapticIOS": "RCTSelectionHaptic"
       },
       "componentProvider": {
         "KakaoMapView": "RCTKakaoMapView"

@@ -19,6 +19,7 @@ import {
   type ScrollViewInstance,
 } from 'react-native';
 import { useReduceMotion } from '../../../shared/accessibility/useReduceMotion';
+import { haptic } from '../../../shared/haptics';
 import { colors, fonts, Text } from '../../../shared/design-system';
 import { measureElement } from '../../../shared/gesture/TabSwipeArea';
 import {
@@ -88,13 +89,6 @@ export const MonthWheel = memo(function MonthWheelView({
     x: 0,
     y: initialIndex * WHEEL_ROW,
   }));
-  const onScroll = useMemo(
-    () =>
-      Animated.event([{ nativeEvent: { contentOffset: { y: scrollY } } }], {
-        useNativeDriver: true,
-      }),
-    [scrollY],
-  );
 
   // 핸들러는 늘 최신 값을 읽는다 (휠은 굴리는 동안 다시 그리지 않는다)
   const latest = useRef({ values, onSettle, selectedIndex });
@@ -102,7 +96,49 @@ export const MonthWheel = memo(function MonthWheelView({
     latest.current = { values, onSettle, selectedIndex };
   });
 
+  // 햅틱 (#241): iOS 기본 날짜 휠처럼 손가락으로 굴리는 동안(손을 뗀 뒤 관성 포함) 가운데 줄이 바뀔 때마다 한 번 울린다.
+  // 줄을 눌러 굴러갈 때·앱이 굴릴 때(scrollToIndex: 스크린리더 조절, 이번 달로 되돌아가기)는 울리지 않는다.
+  // 가운데 줄은 스크롤 이벤트마다 JS 에서 셈만 한다 (React 는 다시 그리지 않는다). 끝을 넘어 튕기면 끝 줄 그대로다
+  // row: 지금 가운데 줄, byFinger: 손가락이 굴린 움직임(관성 포함)인지, dragging: 손가락이 닿아 있는지
+  const wheel = useRef({ row: initialIndex, byFinger: false, dragging: false });
+  const onScroll = useMemo(
+    () =>
+      Animated.event([{ nativeEvent: { contentOffset: { y: scrollY } } }], {
+        useNativeDriver: true,
+        listener: ({
+          nativeEvent,
+        }: NativeSyntheticEvent<NativeScrollEvent>) => {
+          const row = wheelIndexAt(
+            nativeEvent.contentOffset.y,
+            latest.current.values.length,
+          );
+          if (row === wheel.current.row) {
+            return;
+          }
+          wheel.current.row = row;
+          if (wheel.current.byFinger) {
+            haptic.wheelTick();
+          }
+        },
+      }),
+    [scrollY],
+  );
+  const onScrollBeginDrag = ({
+    nativeEvent,
+  }: NativeSyntheticEvent<NativeScrollEvent>) => {
+    // 끌기 시작한 자리가 기준이다 (마지막 스크롤 이벤트가 빠졌어도 첫 이동에서 헛 틱이 나지 않게)
+    wheel.current.row = wheelIndexAt(
+      nativeEvent.contentOffset.y,
+      latest.current.values.length,
+    );
+    wheel.current.byFinger = true;
+    wheel.current.dragging = true;
+    haptic.wheelPrepare();
+    onMoveStart();
+  };
+
   const scrollToIndex = (index: number) => {
+    wheel.current.byFinger = false;
     scrollRef.current?.scrollTo({
       x: 0,
       y: index * WHEEL_ROW,
@@ -119,18 +155,26 @@ export const MonthWheel = memo(function MonthWheelView({
   }: NativeSyntheticEvent<NativeScrollEvent>) => {
     // 줄 위에서 멈춘 채 손을 떼면 관성 없이 그 줄에서 멈춘다 (iOS). 튕기며 떼면(속도가 있으면) 그 줄은 지나가는 줄이고,
     // 줄 사이면 붙을 줄까지 간다. 둘 다 관성이 끝날 때 onMomentumScrollEnd 가 온다
+    wheel.current.dragging = false;
     const offset = nativeEvent.contentOffset.y;
     const still = (nativeEvent.velocity?.y ?? 0) === 0;
     if (
       still &&
       Math.abs(offset - Math.round(offset / WHEEL_ROW) * WHEEL_ROW) < 0.5
     ) {
+      wheel.current.byFinger = false;
       report(offset);
     }
   };
   const onMomentumScrollEnd = ({
     nativeEvent,
   }: NativeSyntheticEvent<NativeScrollEvent>) => {
+    // Android 는 앱이 굴리는 애니메이션(scrollTo) 도중 손가락으로 잡으면 끌기 시작 뒤에 애니메이션 취소의 관성 끝이 온다.
+    // 손가락이 닿아 있는 동안의 관성 끝은 멈춘 것이 아니다 (햅틱을 끄지도, 고른 달로 알리지도 않는다)
+    if (wheel.current.dragging) {
+      return;
+    }
+    wheel.current.byFinger = false;
     report(nativeEvent.contentOffset.y);
   };
 
@@ -205,7 +249,7 @@ export const MonthWheel = memo(function MonthWheelView({
         overScrollMode="never"
         scrollEventThrottle={16}
         onScroll={onScroll}
-        onScrollBeginDrag={() => onMoveStart()}
+        onScrollBeginDrag={onScrollBeginDrag}
         onScrollEndDrag={onScrollEndDrag}
         onMomentumScrollEnd={onMomentumScrollEnd}
         importantForAccessibility="no-hide-descendants"

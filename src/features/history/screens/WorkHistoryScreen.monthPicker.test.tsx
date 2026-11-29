@@ -23,6 +23,7 @@ import { readableColumn } from '../../../shared/layout/readableColumn';
 import { scrollListTo } from '../../../shared/testing/autoHideHeader';
 import { pressIn } from '../../../shared/testing/press';
 import type { HostElement } from '../../../shared/testing/touchTarget';
+import { haptic } from '../../../shared/haptics';
 import type { CompletedWork } from '../model';
 import { PICKER_MS, pickerEasing, WHEEL_ROW } from '../monthPicker';
 import {
@@ -103,11 +104,11 @@ const settleWheel = (wheel: HostElement, index: number) =>
       nativeEvent: { contentOffset: { x: 0, y: index * WHEEL_ROW } },
     });
   });
-/** 손가락으로 휠을 굴리기 시작한다 */
-const beginDrag = (wheel: HostElement) =>
+/** 손가락으로 휠을 y 자리에서 굴리기 시작한다 */
+const beginDrag = (wheel: HostElement, y = 0) =>
   act(() => {
     fireEvent(wheel, 'scrollBeginDrag', {
-      nativeEvent: { contentOffset: { x: 0, y: 0 } },
+      nativeEvent: { contentOffset: { x: 0, y } },
     });
   });
 /** y 에서 손을 뗀다. velocity 가 0 이 아니면 관성이 이어진다 */
@@ -120,7 +121,25 @@ const endDrag = (wheel: HostElement, y: number, velocity = 0) =>
       },
     });
   });
+/** 휠이 y 까지 굴러갔다 (손가락·관성·scrollTo 애니메이션 모두 이 이벤트가 온다) */
+const scrollWheel = (wheel: HostElement, y: number) =>
+  act(() => {
+    fireEvent(wheel, 'scroll', {
+      nativeEvent: { contentOffset: { x: 0, y } },
+    });
+  });
 const scrollTo = jest.mocked(ScrollView.prototype.scrollTo);
+
+// 휠 햅틱만 지켜본다 (#241). 나머지 햅틱은 그대로 둔다
+jest.mock('../../../shared/haptics', () => ({
+  haptic: {
+    ...jest.requireActual('../../../shared/haptics').haptic,
+    wheelPrepare: jest.fn(),
+    wheelTick: jest.fn(),
+  },
+}));
+const wheelTick = jest.mocked(haptic.wheelTick);
+const wheelPrepare = jest.mocked(haptic.wheelPrepare);
 
 /** 한 자리에서 누르고 뗀다 (상자 바깥·머리 글자·상자 안) */
 const tap = (element: HostElement) =>
@@ -130,6 +149,8 @@ let finishAnimations: () => Promise<void>;
 beforeEach(() => {
   finishAnimations = holdNativeAnimations().finish;
   scrollTo.mockClear();
+  wheelTick.mockClear();
+  wheelPrepare.mockClear();
 });
 afterEach(() => {
   jest.restoreAllMocks();
@@ -889,5 +910,179 @@ describe('날짜 선택 — 스크린리더 (#203)', () => {
     });
 
     expect(monthButton('2026년 8월')).toBeCollapsed();
+  });
+});
+
+// iOS 기본 날짜 휠처럼 손가락으로 굴리는 동안(관성 포함) 가운데 줄이 바뀔 때마다 선택 햅틱을 울린다 (#241).
+// 줄을 눌러 굴러갈 때·앱이 굴릴 때(스크린리더 조절·이번 달로 되돌아가기)는 울리지 않는다 (iOS 기본 휠도 눌러 굴릴 때는 없다)
+describe('날짜 선택 — 휠 햅틱 (#241)', () => {
+  it('손가락으로 굴려 가운데 줄이 바뀔 때마다 한 번 울리고, 손을 뗀 뒤 관성으로 지나는 줄도 울린다', async () => {
+    await renderHistory();
+    await userEvent.press(monthButton());
+
+    await beginDrag(monthWheel(), 8 * WHEEL_ROW);
+    expect(wheelPrepare).toHaveBeenCalledTimes(1);
+    // 9월(8번 줄) 안에서 움직이면 울리지 않는다
+    await scrollWheel(monthWheel(), 8 * WHEEL_ROW + 10);
+    expect(wheelTick).not.toHaveBeenCalled();
+    // 반 줄을 넘어 8월이 가운데로 온다
+    await scrollWheel(monthWheel(), 8 * WHEEL_ROW - 17);
+    expect(wheelTick).toHaveBeenCalledTimes(1);
+    await scrollWheel(monthWheel(), 6 * WHEEL_ROW + 2);
+    expect(wheelTick).toHaveBeenCalledTimes(2);
+
+    await endDrag(monthWheel(), 6 * WHEEL_ROW + 2, -1.5);
+    await scrollWheel(monthWheel(), 5 * WHEEL_ROW);
+    await scrollWheel(monthWheel(), 4 * WHEEL_ROW);
+    expect(wheelTick).toHaveBeenCalledTimes(4);
+    await settleWheel(monthWheel(), 4);
+    expect(wheelTick).toHaveBeenCalledTimes(4);
+  });
+
+  it('연도 휠도 같다', async () => {
+    await renderHistory();
+    await userEvent.press(monthButton());
+
+    await beginDrag(yearWheel(), 6 * WHEEL_ROW);
+    await scrollWheel(yearWheel(), 5 * WHEEL_ROW);
+
+    expect(wheelPrepare).toHaveBeenCalledTimes(1);
+    expect(wheelTick).toHaveBeenCalledTimes(1);
+  });
+
+  it('끝을 넘어 튕겨도 끝 줄에서 한 번만 울린다', async () => {
+    await renderHistory();
+    await userEvent.press(monthButton());
+
+    await beginDrag(monthWheel(), 8 * WHEEL_ROW);
+    await scrollWheel(monthWheel(), 11 * WHEEL_ROW);
+    await scrollWheel(monthWheel(), 11 * WHEEL_ROW + 50);
+    await scrollWheel(monthWheel(), 11 * WHEEL_ROW);
+    expect(wheelTick).toHaveBeenCalledTimes(1);
+
+    await scrollWheel(monthWheel(), -40);
+    await scrollWheel(monthWheel(), 0);
+    expect(wheelTick).toHaveBeenCalledTimes(2);
+  });
+
+  it('줄을 눌러 굴러갈 때와 이번 달 뒤에서 되돌아갈 때는 울리지 않는다', async () => {
+    await renderHistory();
+    await userEvent.press(monthButton());
+    const touched = touchedIn(monthWheel());
+
+    // 두 줄 위(7월)를 누른다
+    await swipeFrom(touched, {
+      from: { x: 200, y: 400 + 26 },
+      steps: 1,
+      rects: new Map([
+        [touched, { x: 180, y: 400 - 8 * WHEEL_ROW, width: 150, height: 526 }],
+      ]),
+    });
+    expect(scrollTo).toHaveBeenLastCalledWith({
+      x: 0,
+      y: 6 * WHEEL_ROW,
+      animated: true,
+    });
+    await scrollWheel(monthWheel(), 7 * WHEEL_ROW);
+    await scrollWheel(monthWheel(), 6 * WHEEL_ROW);
+    await settleWheel(monthWheel(), 6);
+    expect(wheelTick).not.toHaveBeenCalled();
+
+    // 손가락으로 11월까지 굴려(4줄) 그 줄에서 손을 떼면 이번 달(9월)로 되돌아간다
+    await beginDrag(monthWheel(), 6 * WHEEL_ROW);
+    for (const row of [7, 8, 9, 10]) {
+      await scrollWheel(monthWheel(), row * WHEEL_ROW);
+    }
+    await endDrag(monthWheel(), 10 * WHEEL_ROW);
+    expect(wheelTick).toHaveBeenCalledTimes(4);
+    expect(scrollTo).toHaveBeenLastCalledWith({
+      x: 0,
+      y: 8 * WHEEL_ROW,
+      animated: true,
+    });
+    await scrollWheel(monthWheel(), 9 * WHEEL_ROW);
+    await scrollWheel(monthWheel(), 8 * WHEEL_ROW);
+    await settleWheel(monthWheel(), 8);
+    expect(wheelTick).toHaveBeenCalledTimes(4);
+  });
+
+  // Android 는 앱이 굴리는 애니메이션(scrollTo) 도중 손가락으로 잡으면 끌기 시작 뒤에 애니메이션 취소의 관성 끝이 온다
+  it('앱이 굴리는 중에 손가락으로 잡으면 그 끌기부터 울린다 (끌기 시작 뒤에 오는 관성 끝은 무시한다)', async () => {
+    await renderHistory();
+    await userEvent.press(monthButton());
+    await act(() => {
+      fireEvent(
+        screen.getByRole('adjustable', { name: '월' }),
+        'accessibilityAction',
+        { nativeEvent: { actionName: 'decrement' } },
+      );
+    });
+    await scrollWheel(monthWheel(), 7 * WHEEL_ROW + 20);
+
+    await beginDrag(monthWheel(), 7 * WHEEL_ROW + 20);
+    await act(() => {
+      fireEvent(monthWheel(), 'momentumScrollEnd', {
+        nativeEvent: { contentOffset: { x: 0, y: 7 * WHEEL_ROW + 20 } },
+      });
+    });
+    await scrollWheel(monthWheel(), 6 * WHEEL_ROW);
+
+    expect(wheelTick).toHaveBeenCalledTimes(1);
+  });
+
+  it('손을 뗀 뒤 관성으로 도는 중에 앱이 굴리면 그때부터 울리지 않는다', async () => {
+    await renderHistory();
+    await userEvent.press(monthButton());
+    await beginDrag(monthWheel(), 8 * WHEEL_ROW);
+    await scrollWheel(monthWheel(), 7 * WHEEL_ROW);
+    await endDrag(monthWheel(), 7 * WHEEL_ROW, -1.5);
+    expect(wheelTick).toHaveBeenCalledTimes(1);
+
+    await act(() => {
+      fireEvent(
+        screen.getByRole('adjustable', { name: '월' }),
+        'accessibilityAction',
+        { nativeEvent: { actionName: 'decrement' } },
+      );
+    });
+    await scrollWheel(monthWheel(), 6 * WHEEL_ROW);
+    await scrollWheel(monthWheel(), 5 * WHEEL_ROW);
+
+    expect(wheelTick).toHaveBeenCalledTimes(1);
+  });
+
+  it('끌기를 시작한 자리를 기준으로 줄이 바뀌었는지 본다', async () => {
+    await renderHistory();
+    await userEvent.press(monthButton());
+
+    // 마지막 스크롤 이벤트 없이 휠이 7월(6번 줄)에 있다가 그 자리에서 끌기 시작한다
+    await act(() => {
+      fireEvent(monthWheel(), 'scrollBeginDrag', {
+        nativeEvent: { contentOffset: { x: 0, y: 6 * WHEEL_ROW } },
+      });
+    });
+    await scrollWheel(monthWheel(), 6 * WHEEL_ROW + 5);
+    expect(wheelTick).not.toHaveBeenCalled();
+    await scrollWheel(monthWheel(), 5 * WHEEL_ROW);
+    expect(wheelTick).toHaveBeenCalledTimes(1);
+  });
+
+  it('스크린리더 조절로 굴러갈 때는 울리지 않는다', async () => {
+    await renderHistory();
+    await userEvent.press(monthButton());
+
+    await act(() => {
+      fireEvent(
+        screen.getByRole('adjustable', { name: '월' }),
+        'accessibilityAction',
+        {
+          nativeEvent: { actionName: 'decrement' },
+        },
+      );
+    });
+    await scrollWheel(monthWheel(), 7 * WHEEL_ROW);
+
+    expect(wheelTick).not.toHaveBeenCalled();
+    expect(wheelPrepare).not.toHaveBeenCalled();
   });
 });
