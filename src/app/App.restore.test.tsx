@@ -164,7 +164,9 @@ describe('App — 종료 후 다시 열기 (#34)', () => {
       });
       // 약관 상세를 열어 둔 채 종료된다 (#193)
       await userEvent.press(
-        screen.getByRole('button', { name: '서비스 이용약관 (필수)' }),
+        screen.getByRole('button', {
+          name: '서비스 이용약관 (필수) 전문 보기',
+        }),
       );
       await screen.findByRole('header', { name: '(필수) 서비스 이용약관' });
 

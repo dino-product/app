@@ -118,32 +118,12 @@ async function registerProfile() {
   await userEvent.press(button('완료'));
 }
 
-// '모든 약관에 동의합니다' 는 모두 동의한 채로 약관 상세를 연다 (#193). 돌아와서 가입한다
+// '모든 약관에 동의합니다' 는 상세를 열지 않고 모든 약관을 바로 동의로 켠다. 이어 가입한다
 async function agreeTerms() {
   await userEvent.press(
     await screen.findByRole('checkbox', { name: '모든 약관에 동의합니다.' }),
   );
-  await screen.findByRole('header', { name: '(필수) 서비스 이용약관' });
-  await userEvent.press(button('뒤로 가기'));
   await userEvent.press(button('가입하기'));
-}
-
-// 약관 행을 눌러 그 약관 상세를 열고, 라디오로 고른 뒤 돌아온다 (#193)
-async function chooseInDetail(
-  row: string,
-  title: string,
-  choice: '동의합니다' | '동의하지 않습니다',
-) {
-  await userEvent.press(button(row));
-  await screen.findByRole('header', { name: title });
-  // 라디오는 약관 제목을 붙여 읽는다
-  await userEvent.press(
-    screen.getByRole('radio', { name: `${title}, ${choice}` }),
-  );
-  await userEvent.press(button('뒤로 가기'));
-  await screen.findByRole('header', {
-    name: '서비스 이용을 위해 동의가 필요해요',
-  });
 }
 
 // 회사 찾기로 돌아오면 앞서 넣은 코드가 입력칸에 남아 있어 값을 바꿔 넣는다
@@ -778,13 +758,13 @@ describe('App — 온보딩', () => {
         name: '서비스 이용을 위해 동의가 필요해요',
       });
 
-      // 필수 셋만 상세에서 동의하고 마케팅(선택)은 두지 않는다
-      for (const [row, title] of [
-        ['서비스 이용약관 (필수)', '(필수) 서비스 이용약관'],
-        ['개인정보 처리방침 (필수)', '(필수) 개인정보 처리방침'],
-        ['제3자 제공 동의 (필수)', '(필수) 제3자 제공 동의'],
+      // 필수 셋만 체크 표시로 동의하고 마케팅(선택)은 두지 않는다
+      for (const name of [
+        '서비스 이용약관 (필수)',
+        '개인정보 처리방침 (필수)',
+        '제3자 제공 동의 (필수)',
       ]) {
-        await chooseInDetail(row, title, '동의합니다');
+        await userEvent.press(screen.getByRole('checkbox', { name }));
       }
       await userEvent.press(button('가입하기'));
 
@@ -834,10 +814,14 @@ describe('App — 온보딩', () => {
     });
   });
 
-  // #193: 가입 약관 상세 페이지. 항목은 동의하지 않은 채로, 전체 동의는 모두 동의한 채로 열고 라디오로 고른다
+  // #193: 가입 약관 상세 페이지. 약관 이름·> 로 그 약관 하나를 열어 전문을 읽기만 한다.
+  // 동의는 가입 약관의 체크 표시·'모든 약관에 동의합니다' 로만 하고, 상세를 열고 닫아도 동의는 바뀌지 않는다
   describe('약관 상세 (#193)', () => {
     const TERMS_TITLE = '서비스 이용을 위해 동의가 필요해요';
-    const row = (name: string) => button(name);
+    /** 약관 이름·> (상세를 연다) */
+    const row = (name: string) => button(`${name} 전문 보기`);
+    /** 약관 체크 표시 (동의를 켜고 끈다) */
+    const check = (name: string) => screen.getByRole('checkbox', { name });
 
     async function openTerms() {
       const app = await launch('TERMS');
@@ -846,7 +830,16 @@ describe('App — 온보딩', () => {
       return app;
     }
 
-    it("'서비스 이용약관 (필수)'를 누르면 동의하지 않은 채로 그 상세가 열리고, 원격 전문을 보인다", async () => {
+    /** 약관 상세를 열어 전문이 보일 때까지 읽고 돌아온다 */
+    async function readDetail(name: string, title: string, text: string) {
+      await userEvent.press(row(name));
+      await screen.findByRole('header', { name: title });
+      await screen.findByText(text);
+      await userEvent.press(button('뒤로 가기'));
+      await screen.findByRole('header', { name: TERMS_TITLE });
+    }
+
+    it("'서비스 이용약관 (필수)' 이름·> 를 누르면 그 상세가 열려 원격 전문을 보이고, 동의를 고르는 곳은 없다", async () => {
       const app = await openTerms();
 
       await userEvent.press(row('서비스 이용약관 (필수)'));
@@ -854,38 +847,42 @@ describe('App — 온보딩', () => {
       expect(
         await screen.findByRole('header', { name: '(필수) 서비스 이용약관' }),
       ).toBeOnTheScreen();
-      expect(
-        screen.getByRole('radio', {
-          name: '(필수) 서비스 이용약관, 동의합니다',
-        }),
-      ).not.toBeChecked();
-      expect(
-        screen.getByRole('radio', {
-          name: '(필수) 서비스 이용약관, 동의하지 않습니다',
-        }),
-      ).toBeChecked();
       expect(await screen.findByText('제1조(service 목적)')).toBeOnTheScreen();
       expect(
         app.server.callsTo('GET', termsDocumentUrl('service')),
       ).toHaveLength(1);
+      expect(screen.queryByRole('radio')).not.toBeOnTheScreen();
+      expect(screen.queryByText('약관 동의하기')).not.toBeOnTheScreen();
     });
 
-    it('상세에서 동의합니다를 고르고 돌아오면 그 행이 동의돼 있다', async () => {
+    it('동의하지 않은 채 상세를 읽고 돌아오면 여전히 동의하지 않은 채다', async () => {
       await openTerms();
 
-      await chooseInDetail(
+      await readDetail(
         '서비스 이용약관 (필수)',
         '(필수) 서비스 이용약관',
-        '동의합니다',
+        '제1조(service 목적)',
       );
 
-      expect(row('서비스 이용약관 (필수)')).toHaveAccessibilityValue({
-        text: '동의함',
-      });
-      expect(row('개인정보 처리방침 (필수)')).toHaveAccessibilityValue({
-        text: '동의 안 함',
-      });
+      expect(check('서비스 이용약관 (필수)')).not.toBeChecked();
       expect(button('가입하기')).toBeDisabled();
+    });
+
+    it('체크 표시로 동의한 약관은 상세를 읽고 돌아와도 동의한 채다', async () => {
+      await openTerms();
+
+      await userEvent.press(check('서비스 이용약관 (필수)'));
+      // 상세로 넘어가지 않는다
+      expect(header('(필수) 서비스 이용약관')).not.toBeOnTheScreen();
+
+      await readDetail(
+        '서비스 이용약관 (필수)',
+        '(필수) 서비스 이용약관',
+        '제1조(service 목적)',
+      );
+
+      expect(check('서비스 이용약관 (필수)')).toBeChecked();
+      expect(check('개인정보 처리방침 (필수)')).not.toBeChecked();
     });
 
     it('개인정보 처리방침(필수)은 개인정보 수집·이용 동의 전문을, 제3자 제공은 준비 중 안내를 보인다', async () => {
@@ -906,51 +903,38 @@ describe('App — 온보딩', () => {
       ).toBeOnTheScreen();
     });
 
-    it("'모든 약관에 동의합니다'를 누르면 모두 동의한 채로 상세 페이지로 넘어가고, 거기서 필수 약관을 동의하지 않으면 가입하기가 비활성이다", async () => {
+    it("'모든 약관에 동의합니다'를 누르면 상세로 넘어가지 않고 모든 체크가 켜지며, 필수 약관 체크를 끄면 가입하기가 비활성이다", async () => {
       await openTerms();
 
       await userEvent.press(
         screen.getByRole('checkbox', { name: '모든 약관에 동의합니다.' }),
       );
 
-      // 모든 약관이 행 순서로 한 페이지에 있고 첫 약관부터 보인다
-      expect(
-        await screen.findByRole('header', { name: '(필수) 서비스 이용약관' }),
-      ).toBeOnTheScreen();
-      // 라디오는 약관 제목을 붙여 읽어 약관마다 구별된다
-      expect(
-        screen.getByRole('radio', {
-          name: '(필수) 서비스 이용약관, 동의합니다',
-        }),
-      ).toBeChecked();
-      for (const radio of screen.getAllByRole('radio', {
-        name: /, 동의하지 않습니다$/,
-      })) {
-        expect(radio).not.toBeChecked();
+      expect(header(TERMS_TITLE)).toBeOnTheScreen();
+      expect(header('(필수) 서비스 이용약관')).not.toBeOnTheScreen();
+      for (const name of [
+        '서비스 이용약관 (필수)',
+        '개인정보 처리방침 (필수)',
+        '제3자 제공 동의 (필수)',
+        '혜택 이벤트 알림 수신동의 (선택)',
+      ]) {
+        expect(check(name)).toBeChecked();
       }
+      expect(button('가입하기')).toBeEnabled();
 
-      await userEvent.press(
-        screen.getByRole('radio', {
-          name: '(필수) 서비스 이용약관, 동의하지 않습니다',
-        }),
-      );
-      await userEvent.press(button('뒤로 가기'));
-      await screen.findByRole('header', { name: TERMS_TITLE });
+      await userEvent.press(check('서비스 이용약관 (필수)'));
 
-      expect(row('서비스 이용약관 (필수)')).toHaveAccessibilityValue({
-        text: '동의 안 함',
-      });
-      expect(row('개인정보 처리방침 (필수)')).toHaveAccessibilityValue({
-        text: '동의함',
-      });
+      expect(check('서비스 이용약관 (필수)')).not.toBeChecked();
+      expect(check('개인정보 처리방침 (필수)')).toBeChecked();
       expect(
         screen.getByRole('checkbox', { name: '모든 약관에 동의합니다.' }),
       ).not.toBeChecked();
       expect(button('가입하기')).toBeDisabled();
     });
 
-    it('약관 상세에서 Android 뒤로가기를 누르면 가입 약관으로 돌아온다', async () => {
+    it('약관 상세에서 Android 뒤로가기를 누르면 가입 약관으로 돌아오고, 체크한 동의는 그대로다', async () => {
       await openTerms();
+      await userEvent.press(check('서비스 이용약관 (필수)'));
       await userEvent.press(row('서비스 이용약관 (필수)'));
       await screen.findByRole('header', { name: '(필수) 서비스 이용약관' });
 
@@ -958,6 +942,8 @@ describe('App — 온보딩', () => {
 
       expect(header(TERMS_TITLE)).toBeOnTheScreen();
       expect(header('(필수) 서비스 이용약관')).not.toBeOnTheScreen();
+      expect(check('서비스 이용약관 (필수)')).toBeChecked();
+      expect(check('개인정보 처리방침 (필수)')).not.toBeChecked();
     });
   });
 

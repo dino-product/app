@@ -2,7 +2,7 @@ import { act, renderHook } from '@testing-library/react-native';
 import { noTermsAgreed } from './model';
 import { useTermsAgreementState } from './termsAgreementState';
 
-// 가입 약관 동의 상태 (#193). 가입 약관 화면과 약관 상세가 함께 쓴다.
+// 가입 약관 동의 상태 (#193). 가입 약관 화면의 체크 표시·'모든 약관에 동의합니다' 로만 바꾼다 (약관 상세는 읽기만 한다).
 // 약관 개정으로 다시 동의하는 계정은 서버에 남은 마케팅(선택) 동의로 시작한다 (#113).
 // 서버 값이 늦게 오면 사용자가 마케팅을 고르지 않았을 때만 따른다 (고른 값과 같아도 고른 것이다)
 const renderState = (initialMarketing?: boolean) =>
@@ -68,7 +68,7 @@ describe('useTermsAgreementState', () => {
     });
   });
 
-  it("상세에서 마케팅 '동의하지 않습니다'를 고른 뒤 서버 값(true)이 늦게 와도 고른 값(false)을 둔다", async () => {
+  it('마케팅을 비동의로 고른 뒤 서버 값(true)이 늦게 와도 고른 값(false)을 둔다', async () => {
     const { result, rerender } = await renderState(undefined);
     // 지금 값(false)과 같아도 사용자가 고른 것이다
     await act(() => result.current.choose('MARKETING', false));
