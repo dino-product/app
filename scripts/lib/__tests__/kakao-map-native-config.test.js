@@ -66,6 +66,14 @@ function enclosingFunc(source, needle) {
   return [...source.slice(0, at).matchAll(/\bfunc? (\w+)\(/g)].pop()[1];
 }
 
+// `let 이름 = 식`(Swift)·`val 이름 = 식`(Kotlin) 의 식 (한 줄)
+const assigned = (body, name) =>
+  mustMatch(
+    body,
+    new RegExp(`\\b(?:let|val) ${name} =([^\\n]+)`),
+    `${name} 식`,
+  )[1].trim();
+
 describe('카카오맵 SDK 의존성 (#67)', () => {
   it('Android 는 카카오 Maven 저장소에서 지도 SDK v2 를 받는다', () => {
     const gradle = code(read('android/app/build.gradle'));
@@ -422,7 +430,7 @@ describe('iOS 지도 네이티브 뷰 연결 (#67)', () => {
   );
 });
 
-// #240 정수 줌 레벨(16)로는 실기기에서 수십 m 폭만 보였다 (SDK 는 뷰 크기를 맞출 때 레벨을 다시 계산한다).
+// #240 정수 줌 레벨(16)로는 실기기에서 수십 m 폭만 보였다 (SDK 는 뷰 크기를 맞출 때 레벨을 다시 계산한다 — iOS SDK 헤더 keepLevelOnResize).
 // JS 는 Figma 축척(1pt 당 m)을 넘기고, 네이티브는 지도 크기 × 축척만큼의 범위를 SDK 영역 맞추기로 보인다.
 // 실제로 그렇게 보이는지는 Release 빌드의 기기 로그(1pt 당 m)로 확인한다
 describe('작업 위치 지도 축척 (#240)', () => {
@@ -438,11 +446,60 @@ describe('작업 위치 지도 축척 (#240)', () => {
     const engine = swift.slice(swift.indexOf('class KakaoMapEngine'));
     const fit = () => enclosingFunc(engine, 'CameraUpdate.make(area:');
 
-    it('Fabric 컴포넌트가 metersPerPoint 를 지도에 넘긴다', () => {
+    it('Fabric 컴포넌트가 좌표·축척 중 하나라도 바뀌면 지도에 다시 넘긴다', () => {
       const component = code(read(IOS_COMPONENT));
+      const update = component.slice(component.indexOf('- (void)updateProps:'));
+      const changed = mustMatch(
+        update,
+        /if \(([^)]*)\)\s*\{\s*\[_map setCenterWithLatitude:/,
+        '지도에 좌표·축척을 넘기는 조건',
+      )[1];
 
-      expect(component).toContain('newMapProps.metersPerPoint');
+      for (const prop of ['latitude', 'longitude', 'metersPerPoint']) {
+        expect(changed).toMatch(
+          new RegExp(`\\boldMapProps\\.${prop} != newMapProps\\.${prop}\\b`),
+        );
+      }
+      expect(update).toMatch(
+        /\[_map setCenterWithLatitude:newMapProps\.latitude\s+longitude:newMapProps\.longitude\s+metersPerPoint:newMapProps\.metersPerPoint\]/,
+      );
       expect(component).not.toMatch(/zoomLevel/);
+    });
+
+    // 범위 식의 실수는 컴파일도 되고 지도도 그려져 눈으로만 드러난다. 가로·세로를 뒤바꾸면 축척이 1.5배(303×202),
+    // 절반 대신 전체를 펼치면 2배 어긋나고, 경도의 위도 보정이 빠지면 범위의 가로세로 비가 지도와 달라진다
+    // (위도 37.6° 에서 동서 0.79배). 식의 짝을 본다
+    it('지도 폭(pt)은 동서, 높이(pt)는 남북 범위(m)로 축척을 곱해 넘긴다', () => {
+      const area = enclosingFunc(engine, 'AreaRect(');
+      const fitBody = swiftFuncBody(engine, fit());
+      const call = fitBody.slice(fitBody.indexOf(`${area}(`));
+
+      expect(fitBody.indexOf(`${area}(`)).toBeGreaterThan(-1);
+      expect(call).toMatch(
+        /\bwidth:\s*Double\(size\.width\)\s*\*\s*metersPerPoint\b/,
+      );
+      expect(call).toMatch(
+        /\bheight:\s*Double\(size\.height\)\s*\*\s*metersPerPoint\b/,
+      );
+    });
+
+    it('범위는 가운데에서 절반씩 펼치고, 경도 폭은 위도로 보정한다', () => {
+      const body = swiftFuncBody(engine, enclosingFunc(engine, 'AreaRect('));
+
+      // 남북(위도)은 높이의 절반
+      expect(assigned(body, 'dLat')).toMatch(
+        /^height \/ 2 \/ metersPerDegree$/,
+      );
+      // 동서(경도)는 폭의 절반. 경도 1° 의 거리는 cos(위도) 배로 줄어든다
+      expect(assigned(body, 'dLng')).toMatch(
+        /^width \/ 2 \/ \(metersPerDegree \* cos\(center\.latitude \* \.pi \/ 180\)\)$/,
+      );
+      expect(body).toMatch(
+        /southWest: MapPoint\(\s*longitude: center\.longitude - dLng,\s*latitude: center\.latitude - dLat\)/,
+      );
+      expect(body).toMatch(
+        /northEast: MapPoint\(\s*longitude: center\.longitude \+ dLng,\s*latitude: center\.latitude \+ dLat\)/,
+      );
     });
 
     it('정수 줌으로 카메라를 옮기지 않고 영역 맞추기를 쓴다', () => {
@@ -509,6 +566,36 @@ describe('작업 위치 지도 축척 (#240)', () => {
     it('정수 줌으로 카메라를 옮기지 않고 영역 맞추기를 쓴다', () => {
       expect(container).not.toMatch(/newCenterPosition\([^)]*,/);
       expect(kotlinFunBody(container, fit())).toMatch(/\bmetersPerPoint\b/);
+    });
+
+    // 뷰포트는 px 다. dp 로 바꾸지 않으면 화면 배율(2.6–3.5)배 넓게 보인다
+    it('뷰포트 크기(px)를 dp 로 바꿔 축척을 곱하고, 가운데에서 절반씩 펼친다', () => {
+      const body = kotlinFunBody(container, fit());
+
+      expect(body).toMatch(
+        /\bval density = resources\.displayMetrics\.density\s*$/m,
+      );
+      expect(assigned(body, 'halfWidth')).toMatch(
+        /^viewport\.width\(\) \/ density \/ 2 \* metersPerPoint$/,
+      );
+      expect(assigned(body, 'halfHeight')).toMatch(
+        /^viewport\.height\(\) \/ density \/ 2 \* metersPerPoint$/,
+      );
+    });
+
+    it('남북은 높이, 동서는 폭으로 잡고 경도 폭은 위도로 보정한다', () => {
+      const body = kotlinFunBody(container, fit());
+
+      expect(assigned(body, 'dLat')).toMatch(
+        /^halfHeight \/ METERS_PER_DEGREE$/,
+      );
+      // 경도 1° 의 거리는 cos(위도) 배로 줄어든다
+      expect(assigned(body, 'dLng')).toMatch(
+        /^halfWidth \/ \(METERS_PER_DEGREE \* cos\(Math\.toRadians\(latitude\)\)\)$/,
+      );
+      expect(body).toMatch(
+        /LatLng\.from\(latitude \+ dLat, longitude \+ dLng\)[\s\S]*LatLng\.from\(latitude - dLat, longitude - dLng\)/,
+      );
     });
 
     // 직접 호출과 리스너 안 호출을 따로 본다 (한쪽만 있어도 통과하지 않게)

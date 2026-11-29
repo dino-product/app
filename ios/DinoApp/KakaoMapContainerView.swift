@@ -14,8 +14,9 @@ import os
 ///   201·202 는 토큰 없이 통과한 것이라 이 조건으로도 타일 없는 지도를 막지 못한다 — 기기 로그로 가린다
 ///   (SDK 자체 로그 'Authentication Passed..[코드]'·'Passed2', 이 파일의 KakaoMap 로그)
 /// - 축척은 정수 줌 레벨이 아니라 '1pt 당 m'로 받는다 (#240). 지도 크기 × 축척만큼의 범위를 SDK 영역 맞추기
-///   (CameraUpdate.make(area:))로 보인다. 크기를 바꾸면 SDK 가 레벨을 다시 계산하므로(줌 16 이 수십 m 폭으로 보였다)
-///   크기를 맞춘 다음에 맞추고, 이동이 끝나면 실제 축척을 KakaoMap 로그로 남긴다
+///   (CameraUpdate.make(area:))로 보인다. 크기를 바꾸면 SDK 가 레벨을 다시 계산하므로(줌 16 이 수십 m 폭으로 보였다.
+///   SDK 헤더 KakaoMap.keepLevelOnResize: viewRect 크기가 변하면 레벨별 카메라 높이를 다시 계산하고, 기본값 false 라
+///   레벨을 지키도록 카메라를 고치지 않는다) 크기를 맞춘 다음에 맞추고, 이동이 끝나면 실제 축척을 KakaoMap 로그로 남긴다
 ///
 /// ObjC 헤더(DinoApp-Swift.h)에 SDK 타입이 드러나지 않게, 공개 면은 기본 타입과 블록만 쓴다.
 @objc public final class KakaoMapContainerView: UIView {
