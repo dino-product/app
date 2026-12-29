@@ -7,6 +7,7 @@ import {
 } from 'react-native';
 import { holdNativeAnimations } from '../../../jest/nativeAnimation';
 import { swipeFrom } from '../../../jest/responder';
+import { MONTH_SWIPE_EDGE } from '../../features/history/monthSwipe';
 import { haptic } from '../../shared/haptics/haptic';
 import * as tabSwipeArea from '../../shared/gesture/TabSwipeArea';
 import {
@@ -196,11 +197,18 @@ describe('메인 탭 좌우 밀기 — 세부 컴포넌트', () => {
     // 목록 영역 (상단 바·월 선택·요약 카드 아래)
     const rect = { x: 0, y: 300, width: windowWidth(), height: 400 };
 
+    // 좌우 가장자리 띠는 다른 화면(EDGE_BAND)보다 넓다
     await swipeOn(await openHistory(), rect, {
-      from: { x: EDGE_BAND - 8, y: 450 },
+      from: { x: MONTH_SWIPE_EDGE - 1, y: 450 },
       dx: FAR,
     });
     expectSelected('schedule');
+
+    await swipeOn(await openHistory(), rect, {
+      from: { x: windowWidth() - MONTH_SWIPE_EDGE + 1, y: 450 },
+      dx: -FAR,
+    });
+    expectSelected('my');
 
     await swipeOn(await openHistory(), rect, {
       from: { x: windowWidth() / 2, y: rect.y + COMPONENT_SLACK - 4 },
